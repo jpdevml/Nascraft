@@ -99,7 +99,9 @@ public final class Portfolio {
     }
 
     public static boolean tradable(Item item) {
-        return item != null && item.isParent() && !item.isPlayerOnly() && Config.getInstance().getSharesEnabled();
+        // Not on town markets: they can disappear (town deleted / tier 0), which would strand the shares.
+        return item != null && item.isParent() && !item.isPlayerOnly() && !item.getPort().isTownMarket()
+                && Config.getInstance().getSharesEnabled();
     }
 
     /** What {@code units} shares cost right now (buy) or pay (sell), fee included. */

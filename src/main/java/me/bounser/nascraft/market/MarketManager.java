@@ -18,6 +18,12 @@ public class MarketManager {
     // readers always see either the old or the new set of ports.
     private volatile Map<String, Port> ports = new LinkedHashMap<>();
     private volatile Port globalMarket;
+    // Configured (circle) ports only: getPortAt scans these, then asks Nodes once for the town.
+    private volatile List<Port> configPorts = List.of();
+    // Town markets by town UUID; also present in `ports` under their town-<uuid> id. Copy-on-write.
+    private volatile Map<UUID, TownMarket> townMarkets = Map.of();
+    // Bumped by setupPorts: an async town-market load that started before a reload is discarded.
+    private volatile int epoch;
 
     private volatile boolean active = true;
     private volatile boolean localHalt; // do not resume an uncertain local settlement from a remote poll
@@ -62,6 +68,10 @@ public class MarketManager {
                 Nascraft.getInstance().getLogger().warning("'global' is reserved for the global market. Skipping conflicting port.");
                 continue;
             }
+            if (TownMarket.isTownId(portId)) {
+                Nascraft.getInstance().getLogger().warning("Port ids starting with '" + TownMarket.PREFIX + "' are reserved for town markets. Skipping '" + portId + "'.");
+                continue;
+            }
             Port port = config.buildPort(portId);
 
             if (port == null) {
@@ -88,6 +98,10 @@ public class MarketManager {
         for (Item item : newGlobal.getParentItems())
             if (!item.isPlayerOnly()) DatabaseManager.get().getDatabase().retrieveItem(item);
 
+        // Town markets are dropped here and rediscovered by the town sync right after (reload / startup).
+        epoch++;
+        configPorts = List.copyOf(newPorts.values());
+        townMarkets = Map.of();
         ports = newPorts;
         globalMarket = newGlobal;
 
@@ -118,6 +132,7 @@ public class MarketManager {
 
         TasksManager.getInstance().scheduleRestockTasks();
         me.bounser.nascraft.web.ExchangePages.write();
+        me.bounser.nascraft.market.town.TownMarketSync.get().pollSoon();
     }
 
     public Collection<Port> getPorts() { return ports.values(); }
@@ -134,9 +149,45 @@ public class MarketManager {
     }
 
     public Port getPortAt(Location location) {
-        for (Port port : ports.values())
+        for (Port port : configPorts)
             if (port.isInside(location)) return port;
-        return null;
+        Map<UUID, TownMarket> towns = townMarkets;
+        if (towns.isEmpty()) return null;
+        // One (chunk-cached) Nodes lookup, not one per town market.
+        UUID town = me.bounser.nascraft.market.town.TownMarketSync.get().townAt(location);
+        return town == null ? null : towns.get(town);
+    }
+
+    // ---- town markets (main thread) ----
+
+    public int getEpoch() { return epoch; }
+
+    public Collection<TownMarket> getTownMarkets() { return townMarkets.values(); }
+
+    public TownMarket getTownMarket(UUID town) { return townMarkets.get(town); }
+
+    /** Publishes loaded town markets: copy-on-write, no reload. The caller schedules their restocks. */
+    public void addTownMarkets(Collection<TownMarket> markets) {
+        if (markets.isEmpty()) return;
+        Map<String, Port> nextPorts = new LinkedHashMap<>(ports);
+        Map<UUID, TownMarket> nextTowns = new HashMap<>(townMarkets);
+        for (TownMarket market : markets) {
+            nextPorts.put(market.getId(), market);
+            nextTowns.put(market.getTownUuid(), market);
+        }
+        ports = nextPorts;
+        townMarkets = Map.copyOf(nextTowns);
+    }
+
+    /** Unpublishes a town market (copy-on-write). Its DB rows are kept. */
+    public void removeTownMarket(TownMarket market) {
+        if (townMarkets.get(market.getTownUuid()) != market) return;
+        Map<String, Port> nextPorts = new LinkedHashMap<>(ports);
+        nextPorts.remove(market.getId(), market);
+        Map<UUID, TownMarket> nextTowns = new HashMap<>(townMarkets);
+        nextTowns.remove(market.getTownUuid());
+        ports = nextPorts;
+        townMarkets = Map.copyOf(nextTowns);
     }
 
     // synchronized: the shared scheduler can stop() from an async task while the status poll applies on the main thread.

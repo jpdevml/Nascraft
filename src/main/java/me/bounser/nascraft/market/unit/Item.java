@@ -85,7 +85,8 @@ public class Item {
 
         this.restricted = settings.isRestricted();
 
-        price.initializeHourValues(DatabaseManager.get().getDatabase().retrieveLastPrice(this));
+        // The port decides: a town market hands in a value it preloaded in one batched read (no query per good).
+        price.initializeHourValues(port.initialHourValue(this));
 
         operations = 0;
         multiplier = 1;
@@ -205,6 +206,11 @@ public class Item {
         if (player == null || !feedback) return 0;
         OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(uuid);
 
+        if (!port.isTradingOpen()) {
+            if (feedback) Lang.get().message(player, Message.SHOP_CLOSED);
+            return 0;
+        }
+
         boolean limitReached = !price.canStockChange(amount, true);
 
         if (limitReached && restricted) {
@@ -321,6 +327,19 @@ public class Item {
         Player player = Bukkit.getPlayer(uuid);
         if (player == null) return -1;
         OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(uuid);
+
+        if (!port.isTradingOpen()) {
+            if (feedback) Lang.get().message(player, Message.SHOP_CLOSED);
+            return -1;
+        }
+
+        // A town market takes sells past its stock cap (at a worse, scarcity-adjusted price) up to a ceiling.
+        Item ceilingItem = parent != null ? parent : this;
+        if ((long) ceilingItem.stock + (long) Math.ceil(amount * multiplier) > port.sellCeiling(ceilingItem)) {
+            if (feedback) player.sendMessage("This market can't take that many " + getName() + " right now (stock "
+                    + ceilingItem.stock + " / " + port.sellCeiling(ceilingItem) + ").");
+            return -1;
+        }
 
         boolean limitReached = !price.canStockChange(amount, false);
 
@@ -465,17 +484,25 @@ public class Item {
 
     public int getRestockAmount() { return restockAmount; }
 
-    public void setStock(int stock) {
-        if (parent != null) { parent.setStock(stock); return; }
+    public void setStock(int stock) { setStock(stock, true); }
+
+    /** {@code reprice = false} when the caller recomputes the price itself right after (one high/low sample). */
+    public void setStock(int stock, boolean reprice) {
+        if (parent != null) { parent.setStock(stock, reprice); return; }
         if (playerOnly) return;
         this.stock = Math.max(0, stock);
+        if (reprice && price.hasLocalModel()) price.updateValue();
     }
 
     public void addStock(int amount) {
         if (parent != null) { parent.addStock(amount); return; }
         if (playerOnly) return;
-        this.stock = Math.max(0, stock + amount);
+        this.stock = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) stock + amount));
+        if (price.hasLocalModel()) price.updateValue();
     }
+
+    /** The parent's raw stock field: never an order-book query (player-only goods report 0). */
+    public int getPhysicalStock() { return parent != null ? parent.getPhysicalStock() : stock; }
 
     public boolean hasStock() { return getStock() > 0; }
 

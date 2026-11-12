@@ -101,6 +101,62 @@ sell GUI holds goods, failed deposits, and a forced database error. Verify that
 `bazaar_orders.remaining`, `bazaar_claims`, and `bazaar_fills` reconcile; never
 reset a `DELIVERING` claim without checking the player's actual balance/items.
 
+## Town markets (Nodes)
+
+Bannerlord-style local markets: every Nodes town whose **market tier** (the MARKET perk on Nodes'
+town-level ladder) is 1 or more gets its own market on its own land. A higher tier means a bigger stock cap per
+good, bigger and faster restocks; what the town's land produces restocks extra and sells cheaper there.
+
+- **Off by default:** `town-markets.enabled: true` in `ports.yml`. Needs Nodes with the town-levels API
+  (`getTownMarketTier`, `getTownAt`, `getTowns`; `getTownProduction`/`getTownLevel`/`levelsEnabled` used when
+  present). Nascraft talks to Nodes **only by reflection** (`integration/NodesHook`, `softdepend: [nodes]`), so it
+  runs without Nodes or against older builds: town markets are then simply off (logged once, retried every 30 s).
+- **Where:** `/market` on a town's own land (Nodes `getTownAt`: not wilderness, not occupied land) opens that town's
+  market; elsewhere the usual port/global rules apply (configured circle ports win over towns). `/market list` (the
+  ports directory) lists town markets too. `/sellhand`, `/sellall` and the sell menu trade with the town market.
+- **Identity:** id `town-<town uuid>` (DB rows, placeholders, file names), never the name; the display name
+  (`display-name`, `[TOWN]` = live town name) and centre (town spawn) follow Nodes. Config ports may not use the
+  `town-` prefix.
+- **Goods:** `town-markets.goods` is the template every town lists, with per-good overrides like any port
+  (`initial-price`, `tax`, `elasticity`, `restock-amount`, `liquidity`, ...) plus `cap-multiplier`.
+- **Tiers** (`tiers: 1..5`): `stock-cap` per good (x `cap-multiplier`), `restock.multiplier` of the base amount
+  (`restock-amount` / `town-markets.restock.amount`) or an explicit `restock.amount`, `restock.min/max-minutes`,
+  and `starting-fill` (a new town market starts at `cap x starting-fill`). A Nodes tier above the highest listed
+  uses the highest listed.
+- **Restock:** `amount = tier amount + production bonus`; stock after restock is `min(cap, stock + amount)` and a
+  market already above its cap keeps its stock (restock never trims). Both the local and the shared (MariaDB)
+  restock go through `Port.restockGood`.
+- **Selling past the cap:** allowed, but the price drops with fill (scarcity) and sales stop at
+  `scarcity.max-fill x cap` (0 = no ceiling). Chosen over clamping so players can always dump surplus somewhere,
+  just at a bad price.
+- **Scarcity:** a town good's price is multiplied by `e^(weight x (pivot - stock/cap))` (fill clamped to
+  `[0, max-fill]`), averaged over the units of a trade, times `(1 - production discount)`. Derived from the stored
+  physical stock and the config, so nothing new is persisted. Weight 0 turns it off.
+- **Production** (a list, because Nodes keys may contain `:` and `.`):
+  `- { key: WHEAT, good: wheat, restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }`. `key` is the Nodes
+  item key (Material name, or a CrusalisCore id), per income period before tax.
+- **Lifecycle:** every `poll-seconds` (60) the main thread reads Nodes' towns: tier 1+ towns without a market get
+  one (rows read in ONE batched query off the main thread; on MariaDB missing rows are `INSERT IGNORE`d before the
+  market opens), tier changes retune caps and reschedule that market's restock, renamed towns update. The port map
+  is copied-on-write; there is never a full reload. `/nascraft reload` drops town markets and they come back on the
+  next tick's poll.
+- **Tier 0 / deleted town:** `tier-0-behaviour: remove` (default) unregisters the market, stops its restock and
+  closes every open bazaar order of that market **into claims** in one transaction (bids refund money, asks return
+  the escrowed items; owners collect with `/market claim`). `freeze` keeps it listed but closed (no trades, no
+  restock, orders stay open and cancellable). A deleted town always removes. DB rows are kept, so a town that
+  regains its tier gets its old stock back. Toggling `enabled: false` unregisters without closing orders.
+- **Screens:** town markets get **no** pre-rendered exchange pages or charts (too many); `/market` serves them
+  through the chest GUI even when CrusalisScreens is installed. Shares are disabled on town goods (a market can
+  disappear). Discord `/ports` shows a count; `/port` finds them by name.
+- **Performance** (built for ~100 towns x ~20 goods): location lookups ask Nodes once per chunk per
+  `location-cache-millis` (configured ports are scanned first, then one map lookup); `performance.price-model:
+  false` skips the noise/trend/news tick for town goods (on MariaDB that's one transaction per town per tick);
+  `performance.record-history: false` skips their price-history rows; restock announcements only reach players in
+  the town. The MariaDB display refresh (one `SELECT` of all rows every 10 s) does include town rows.
+- **MariaDB network:** the market set derives from Nodes towns, which every shard loads identically, so shards
+  converge within one poll. A shard that does not know a market yet simply does not run its restock election; a
+  restock skips a town good whose row is missing instead of halting the network.
+
 ## Shared MariaDB network
 
 Set `database.type: mysql` and fill in `database.mysql` in `config.yml` on **every** server. The bundled MariaDB JDBC driver connects to MariaDB over TCP. The `plugin.yml` dependency on Vault is static; Bukkit cannot declare a conditional dependency based on storage mode, and MariaDB is not a Bukkit plugin. The plugin refuses to enable if the selected database is unreachable. Changing the backend or its connection settings requires a restart, not `/nascraft reload`. Never put the DB password into version control; restrict DB access and enable TLS for untrusted networks.

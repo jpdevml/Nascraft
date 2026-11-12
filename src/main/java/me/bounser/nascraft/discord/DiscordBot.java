@@ -106,6 +106,7 @@ public class DiscordBot extends ListenerAdapter {
 
         for (Port port : MarketManager.getInstance().getPorts()) {
             if (choices.size() >= 25) break;
+            if (port.isTownMarket() && (typed.isEmpty() || !port.getPlainDisplayName().toLowerCase().contains(typed))) continue; // only on a name search
             if (port.getId().toLowerCase().contains(typed) || port.getPlainDisplayName().toLowerCase().contains(typed))
                 choices.add(new Command.Choice(port.getPlainDisplayName() + " (" + port.getId() + ")", port.getId()));
         }
@@ -174,13 +175,16 @@ public class DiscordBot extends ListenerAdapter {
         if (MarketManager.getInstance().getPorts().isEmpty()) {
             embedBuilder.setDescription("No ports are set up.");
         } else {
+            int towns = 0;
             for (Port port : MarketManager.getInstance().getPorts()) {
-                if (embedBuilder.getFields().size() >= 25) break;
+                if (port.isTownMarket()) { towns++; continue; } // listed as a count: there can be hundreds
+                if (embedBuilder.getFields().size() >= 24) break;
                 embedBuilder.addField(
                         port.getPlainDisplayName(),
                         "Id: `" + port.getId() + "`\nGoods: " + port.getParentItems().size(),
                         true);
             }
+            if (towns > 0) embedBuilder.addField("Town markets", towns + " open (search them with /port)", false);
             embedBuilder.setFooter("Use /port <id> to see the local market of a port.");
         }
 

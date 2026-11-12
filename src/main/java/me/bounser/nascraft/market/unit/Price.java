@@ -322,7 +322,7 @@ public class Price {
 
     public void updateValue() {
 
-        value = (float) (initialValue * Math.exp(-0.0005 * elasticity * stock) * Math.exp(factor));
+        value = (float) (initialValue * Math.exp(-0.0005 * elasticity * stock) * Math.exp(factor) * localFactor());
         enforceLimits();
         updateLimits();
 
@@ -370,7 +370,7 @@ public class Price {
     public double getProjectedCost(float stockChange, float tax) {
 
         if (elasticity == 0)
-            return roundToDecimals(Math.abs((value * stockChange * tax)), precission);
+            return roundToDecimals(Math.abs((value * stockChange * tax)) * localTradeRatio(stockChange), precission);
 
         float change;
 
@@ -386,7 +386,7 @@ public class Price {
             change = stockChange;
         }
 
-        double cost = integratePiecewise(stock, stock + change) * Math.exp(factor);
+        double cost = integratePiecewise(stock, stock + change) * Math.exp(factor) * localTradeAverage(stockChange);
 
         return roundToDecimals(cost*tax, precission);
     }
@@ -574,6 +574,76 @@ public class Price {
 
     public double getStockFromValue(double value) {
         return (Math.log(value / initialValue) / (-0.0005 * elasticity));
+    }
+
+
+    // --- Local (town market) factor ---
+    // A town market's price also follows its PHYSICAL stock against the tier's stock cap (scarcity: an empty market
+    // charges more, an overfull one pays less) and a production discount. Derived from persisted stock and config,
+    // so nothing extra is stored. Off (factor 1) for every other market.
+
+    private boolean localModel;
+    private double scarcityWeight;
+    private double scarcityPivot = 0.5;
+    private double scarcityMaxFill = 2;
+    private int scarcityCap;
+    private double localDiscount;
+
+    /** Turns the town-market factor on (or retunes it after a tier change) and reprices. */
+    public void setLocalModel(double weight, double pivot, double maxFill, int cap, double discount) {
+        this.localModel = true;
+        this.scarcityWeight = Math.max(0, weight);
+        this.scarcityPivot = pivot;
+        this.scarcityMaxFill = maxFill;
+        this.scarcityCap = cap;
+        this.localDiscount = Math.max(0, Math.min(0.9, discount));
+        updateValue();
+    }
+
+    public boolean hasLocalModel() { return localModel; }
+    public int getScarcityCap() { return scarcityCap; }
+    public double getLocalDiscount() { return localDiscount; }
+
+    /** e^(weight * (pivot - fill)), fill = stock / cap clamped to [0, maxFill] (2 when maxFill is 0 = unlimited). */
+    public static double scarcityMultiplier(double stock, int cap, double weight, double pivot, double maxFill) {
+        if (cap <= 0 || weight <= 0) return 1;
+        double top = maxFill > 0 ? maxFill : 2;
+        double fill = Math.max(0, Math.min(top, stock / cap));
+        return Math.exp(weight * (pivot - fill));
+    }
+
+    /** Mean scarcity multiplier while the stock moves from {@code from} to {@code to} (Simpson, 8 panels). */
+    public static double averageScarcity(double from, double to, int cap, double weight, double pivot, double maxFill) {
+        if (cap <= 0 || weight <= 0) return 1;
+        if (from == to) return scarcityMultiplier(from, cap, weight, pivot, maxFill);
+        int n = 8;
+        double h = (to - from) / n, sum = 0;
+        for (int i = 0; i <= n; i++) {
+            double w = i == 0 || i == n ? 1 : (i % 2 == 1 ? 4 : 2);
+            sum += w * scarcityMultiplier(from + i * h, cap, weight, pivot, maxFill);
+        }
+        return sum / (3.0 * n);
+    }
+
+    private double physicalStock() { return item == null ? 0 : item.getPhysicalStock(); }
+
+    private double localFactor() {
+        if (!localModel) return 1;
+        return scarcityMultiplier(physicalStock(), scarcityCap, scarcityWeight, scarcityPivot, scarcityMaxFill) * (1 - localDiscount);
+    }
+
+    /** The local factor averaged over a trade that moves the stock by {@code stockChange} (sells add stock). */
+    private double localTradeAverage(float stockChange) {
+        if (!localModel) return 1;
+        double from = physicalStock();
+        return averageScarcity(from, Math.max(0, from + stockChange), scarcityCap, scarcityWeight, scarcityPivot, scarcityMaxFill) * (1 - localDiscount);
+    }
+
+    /** Average / current local factor: {@code value} already carries the current one. */
+    private double localTradeRatio(float stockChange) {
+        if (!localModel) return 1;
+        double now = localFactor();
+        return now <= 0 ? 1 : localTradeAverage(stockChange) / now;
     }
 
 }

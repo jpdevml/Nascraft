@@ -221,17 +221,30 @@ public final class MariaDB extends SQLite {
 
     /** All goods at a port restock as one transaction. A failed tick is never partially applied. */
     public void restock(Port port) {
+        if (!port.isTradingOpen()) return;
         List<Item> goods = new ArrayList<>(port.getParentItems());
         goods.removeIf(Item::isPlayerOnly);
         goods.sort(java.util.Comparator.comparing(Item::getIdentifier));
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             db.setAutoCommit(false);
             try {
+                // One locking read of the market's rows (primary-key order, like marketTick), one batched write.
+                java.util.Map<String, ItemProperties.State> rows = ItemProperties.retrieveAll(db, port.getId(), true);
+                List<Item> written = new ArrayList<>();
                 for (Item item : goods) {
-                    lockItem(db, item);
-                    item.addStock(item.getRestockAmount());
-                    ItemProperties.saveItem(db, item);
+                    ItemProperties.State row = rows.get(ItemProperties.key(port.getId(), item.getIdentifier()));
+                    if (row == null) {
+                        // A town market's row is created before the market opens; a good added to the town template
+                        // since then is skipped here (seeded on the next load) instead of halting the network.
+                        if (port.isTownMarket()) continue;
+                        throw new SQLException("Market item row missing: " + item.getIdentifier());
+                    }
+                    ItemProperties.apply(item, row);
+                    port.restockGood(item);
+                    written.add(item);
                 }
+                ItemProperties.saveItems(db, written);
+                goods = written;
                 db.commit();
                 for (Item item : goods) item.markSharedWrite();
             } catch (Exception ex) { db.rollback(); throw ex; }

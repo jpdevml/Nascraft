@@ -82,13 +82,20 @@ public final class ExchangePages {
         });
     }
 
+    /**
+     * Markets with pre-rendered pages and charts. Town markets are left out: every page + SVG chart per good per
+     * market is far too much for 100+ towns. They are served through the chest GUI instead (see {@link #serves}).
+     */
     static List<Port> markets() {
         List<Port> list = new ArrayList<>();
         if (MarketManager.getInstance().getGlobalMarket() != null && !MarketManager.getInstance().getGlobalMarket().getParentItems().isEmpty())
             list.add(MarketManager.getInstance().getGlobalMarket());
-        list.addAll(MarketManager.getInstance().getPorts());
+        for (Port port : MarketManager.getInstance().getPorts()) if (!port.isTownMarket()) list.add(port);
         return list;
     }
+
+    /** True when the exchange pages are up AND have pages for this market (town markets use the chest GUI). */
+    public static boolean serves(Port market) { return market != null && !market.isTownMarket() && available(); }
 
     static void put(List<FileOp> ops, Path file, String text) {
         ops.add(() -> Files.writeString(file, text, StandardCharsets.UTF_8));

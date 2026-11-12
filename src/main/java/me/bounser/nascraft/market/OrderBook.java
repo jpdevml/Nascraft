@@ -71,7 +71,7 @@ public final class OrderBook {
 
     private boolean allowed(Player player, Item item) {
         Port market = item.getPort();
-        return MarketManager.getInstance().getPort(market.getId()) == market
+        return MarketManager.getInstance().getPort(market.getId()) == market && market.isTradingOpen()
                 && (market.isInside(player.getLocation()) || player.hasPermission("nascraft.ports.bypass"));
     }
 
@@ -457,6 +457,51 @@ public final class OrderBook {
             } catch (Exception ex) { db.rollback(); throw ex; }
         } catch (Exception ex) { Nascraft.getInstance().getLogger().warning("Cancel failed: " + ex); return false; }
         finally { busy = false; }
+    }
+
+    /**
+     * Closes every open order of a market that no longer exists (a removed town market): each order's remaining
+     * escrow becomes a claim for its owner (money for bids, the escrowed items for asks), exactly like a cancel,
+     * in one transaction. Idempotent: on a shared database every shard may call it, only the first finds orders.
+     * DB only (no Bukkit/Vault): safe off the main thread. Returns the number of orders closed, -1 on failure.
+     */
+    public synchronized int closeMarket(String marketId) {
+        boolean shared = me.bounser.nascraft.database.DatabaseManager.get().getDatabase()
+                instanceof me.bounser.nascraft.database.mysql.MariaDB;
+        try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
+            db.setAutoCommit(false);
+            try {
+                List<String> goods = new ArrayList<>();
+                try (PreparedStatement sql = db.prepareStatement("SELECT DISTINCT identifier FROM bazaar_orders WHERE market_id=? AND remaining>0 ORDER BY identifier")) {
+                    sql.setString(1, marketId);
+                    try (ResultSet rows = sql.executeQuery()) { while (rows.next()) goods.add(rows.getString(1)); }
+                }
+                // Same lock order as fill/cancel: the book mutex per good, then the order rows.
+                for (String good : goods) lockBook(db, marketId, good);
+                int closed = 0;
+                try (PreparedStatement sql = db.prepareStatement("SELECT id, owner, side, price_cents, remaining, item_data FROM bazaar_orders WHERE market_id=? AND remaining>0 ORDER BY id" + (shared ? " FOR UPDATE" : ""))) {
+                    sql.setString(1, marketId);
+                    try (ResultSet row = sql.executeQuery()) {
+                        while (row.next()) {
+                            boolean bid = row.getString(3).equals("BUY");
+                            int remaining = row.getInt(5);
+                            claim(db, row.getString(2), bid ? "MONEY" : "ITEM", bid ? product(row.getLong(4), remaining) : remaining, row.getString(6));
+                            try (PreparedStatement update = db.prepareStatement("UPDATE bazaar_orders SET remaining=0 WHERE id=? AND remaining>0")) {
+                                update.setLong(1, row.getLong(1));
+                                if (update.executeUpdate() != 1) throw new SQLException("Order already closed");
+                            }
+                            closed++;
+                        }
+                    }
+                }
+                db.commit();
+                return closed;
+            } catch (Exception ex) { db.rollback(); throw ex; }
+            finally { db.setAutoCommit(true); }
+        } catch (Exception ex) {
+            Nascraft.getInstance().getLogger().severe("Closing the orders of removed market " + marketId + " failed (orders stay open and cancellable): " + ex);
+            return -1;
+        }
     }
 
     public List<String> orders(Player player) {

@@ -68,6 +68,7 @@ public class Config {
 
         items = setupFile("items.yml");
         ports = setupFile("ports.yml");
+        townMarkets = null;
         inventorygui = setupFile("inventorygui.yml");
 
         Lang.get().reload();
@@ -294,6 +295,19 @@ public class Config {
         );
     }
 
+    private me.bounser.nascraft.market.town.TownMarketSettings townMarkets;
+
+    /** The parsed {@code town-markets:} section (re-parsed when ports.yml is reloaded). */
+    public me.bounser.nascraft.market.town.TownMarketSettings getTownMarketSettings() {
+        if (townMarkets == null) townMarkets = me.bounser.nascraft.market.town.TownMarketSettings.parse(ports.getConfigurationSection("town-markets"));
+        return townMarkets;
+    }
+
+    /** Per-good stock cap weight for town markets ({@code town-markets.goods.<good>.cap-multiplier}, default 1). */
+    public double getTownCapMultiplier(String identifier) {
+        return ports.getDouble("town-markets.goods." + identifier + ".cap-multiplier", 1);
+    }
+
     public Set<String> getPortGoods(String portId) {
         ConfigurationSection section = ports.getConfigurationSection("ports." + portId + ".goods");
         if (section == null) return Collections.emptySet();
@@ -325,7 +339,8 @@ public class Config {
      */
     public GoodSettings getGoodSettings(String portId, String identifier) {
 
-        String override = (portId.equals("global") ? "global-market.goods." : "ports." + portId + ".goods.") + identifier;
+        boolean town = me.bounser.nascraft.market.TownMarket.isTownId(portId);
+        String override = (portId.equals("global") ? "global-market.goods." : town ? "town-markets.goods." : "ports." + portId + ".goods.") + identifier;
         String item = "items." + identifier;
 
         float initialPrice = (float) resolveDouble(override + ".initial-price", item + ".initial-price", 1);
@@ -354,6 +369,7 @@ public class Config {
 
         int restockAmount = (int) resolveDouble(override + ".restock-amount", item + ".stock.restock-amount",
                 portId.equals("global") ? ports.getDouble("global-market.restock.amount", 64) :
+                        town ? ports.getDouble("town-markets.restock.amount", 64) :
                         ports.getDouble("ports." + portId + ".restock.amount",
                                 ports.getDouble("defaults.restock.amount", 64)));
 
@@ -368,7 +384,9 @@ public class Config {
             noiseIntensity = 0;
         }
 
-        double volatility = playerOnly ? 0 : resolveDouble(override + ".volatility", item + ".volatility",
+        // Hundreds of town markets: the market model (noise, trends, news) is opt-in for them.
+        if (town && !getTownMarketSettings().isPriceModel()) noiseIntensity = 0;
+        double volatility = playerOnly || (town && !getTownMarketSettings().isPriceModel()) ? 0 : resolveDouble(override + ".volatility", item + ".volatility",
                 config.getDouble("price-options.market.default-volatility", 0.006));
         double reversion = resolveDouble(override + ".reversion", item + ".reversion",
                 config.getDouble("price-options.market.default-reversion", 0.02));

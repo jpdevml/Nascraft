@@ -137,7 +137,7 @@ public class MarketCommand extends Command {
             port = MarketManager.getInstance().getMarketAt(player.getLocation());
         }
 
-        if (port != null && ExchangePages.available()) { ExchangePages.open(player, ExchangePages.home(port)); return; }
+        if (ExchangePages.serves(port)) { ExchangePages.open(player, ExchangePages.home(port)); return; }
         BazaarMenus.categories(player, port, 0);
     }
 
@@ -153,7 +153,7 @@ public class MarketCommand extends Command {
             case "home" -> {
                 Port market = args.length > 1 ? MarketManager.getInstance().getPort(args[1]) : MarketManager.getInstance().getMarketAt(player.getLocation());
                 if (market == null) market = MarketManager.getInstance().getGlobalMarket();
-                if (ExchangePages.available() && market != null) ExchangePages.open(player, ExchangePages.home(market));
+                if (ExchangePages.serves(market)) ExchangePages.open(player, ExchangePages.home(market));
                 else BazaarMenus.categories(player, market, 0);
                 return true;
             }
@@ -175,7 +175,7 @@ public class MarketCommand extends Command {
                 Port market = MarketManager.getInstance().getPort(args[1]);
                 Item item = market == null ? null : market.getItem(args[2]);
                 if (item == null) { player.sendMessage("No such good."); return true; }
-                if (ExchangePages.available()) ExchangePages.open(player, ExchangePages.good(item, args.length > 3 && args[3].equals("d")));
+                if (ExchangePages.serves(market)) ExchangePages.open(player, ExchangePages.good(item, args.length > 3 && args[3].equals("d")));
                 else MarketMenuManager.getInstance().openBuySellMenu(player, market, item);
                 return true;
             }
@@ -233,7 +233,8 @@ public class MarketCommand extends Command {
             options.add("trade");
             options.add("shares");
             if (sender.hasPermission("nascraft.ports.bypass"))
-                options.addAll(MarketManager.getInstance().getPortIds());
+                for (String id : MarketManager.getInstance().getPortIds())
+                    if (!me.bounser.nascraft.market.TownMarket.isTownId(id)) options.add(id); // town-<uuid>: use /market list
             return StringUtil.copyPartialMatches(args[0], options, new ArrayList<>());
         }
 

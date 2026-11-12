@@ -28,6 +28,9 @@ public class TasksManager {
     private final int ticksPerSecond = 20;
 
     private final java.util.Map<String, BukkitTask> restockTasks = new java.util.HashMap<>();
+    // One token per market's restock chain: a chain whose token was replaced (rescheduled or cancelled for that
+    // market alone, e.g. a town market's tier changed or it closed) drops itself even if its timer already fired.
+    private final java.util.Map<String, Object> restockTokens = new java.util.HashMap<>();
 
     // Incremented on cancelRestockTasks() so timers whose async countdown already
     // elapsed can detect a reload and abort instead of restocking twice.
@@ -192,15 +195,19 @@ public class TasksManager {
             // One transaction per market instead of one per good.
             List<Port> markets = new ArrayList<>(MarketManager.getInstance().getPorts());
             if (MarketManager.getInstance().getGlobalMarket() != null) markets.add(MarketManager.getInstance().getGlobalMarket());
+            boolean towns = Config.getInstance().getTownMarketSettings().isPriceModel();
             for (Port market : markets) {
+                // One transaction per market: hundreds of town markets only pay for it when their model is on.
+                if (market.isTownMarket() && (!towns || !market.isTradingOpen())) continue;
                 List<Item> goods = new ArrayList<>();
                 for (Item item : market.getParentItems()) if (!item.isPlayerOnly()) goods.add(item);
                 maria.marketTick(market, goods).forEach(MarketNews.get()::publish);
             }
             return;
         }
+        boolean towns = Config.getInstance().getTownMarketSettings().isPriceModel();
         for (Item item : allParentItems())
-            if (!item.isPlayerOnly()) {
+            if (!item.isPlayerOnly() && (towns || !item.getPort().isTownMarket())) {
                 if (model) {
                     var news = item.getPrice().marketTick();
                     if (news != null) MarketNews.get().publish(item, news);
@@ -231,8 +238,11 @@ public class TasksManager {
     }
 
     private void recordInstants() {
+        // Town goods write 3 history rows per good every 5 minutes; 100 towns x 25 goods is opt-in.
+        boolean towns = Config.getInstance().getTownMarketSettings().isRecordHistory();
         for (Item item : allParentItems()) {
             if (item.isPlayerOnly()) continue;
+            if (!towns && item.getPort().isTownMarket()) continue;
 
             item.getItemStats().addInstant(new Instant(
                     LocalDateTime.now(),
@@ -279,6 +289,20 @@ public class TasksManager {
         for (BukkitTask task : restockTasks.values())
             if (task != null && !task.isCancelled()) task.cancel();
         restockTasks.clear();
+        restockTokens.clear();
+    }
+
+    /** (Re)starts one market's restock chain, e.g. a town market that opened or changed tier. Main thread. */
+    public void scheduleRestock(Port port) {
+        cancelRestock(port.getId());
+        if (port.isTradingOpen()) scheduleNextRestock(port);
+    }
+
+    /** Stops one market's restock chain. Main thread. */
+    public void cancelRestock(String portId) {
+        restockTokens.remove(portId);
+        BukkitTask task = restockTasks.remove(portId);
+        if (task != null && !task.isCancelled()) task.cancel();
     }
 
     private void scheduleNextRestock(Port port) {
@@ -289,6 +313,8 @@ public class TasksManager {
         int minutes = min + random.nextInt(max - min + 1);
 
         final int generation = restockGeneration;
+        final Object token = new Object();
+        restockTokens.put(port.getId(), token);
 
         // The countdown runs off the main thread; the restock itself mutates
         // shared stock and announces to players (Bukkit API), so it is marshaled
@@ -310,10 +336,11 @@ public class TasksManager {
 
                     // A reload happened while we were counting down: drop this chain.
                     if (generation != restockGeneration) return;
+                    if (restockTokens.get(port.getId()) != token) return;
 
                     // Re-resolve: the port may have been replaced by a reload.
                     Port currentPort = MarketManager.getInstance().getPort(port.getId());
-                    if (currentPort == null) return;
+                    if (currentPort == null || !currentPort.isTradingOpen()) { restockTokens.remove(port.getId(), token); restockTasks.remove(port.getId()); return; }
 
                     boolean shouldRestock = due && (shared() == null || MarketManager.getInstance().getActive());
                     if (shouldRestock) currentPort.restock();
@@ -331,7 +358,8 @@ public class TasksManager {
 
     private void announceRestock(Port port) {
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (Config.getInstance().getRestockAnnounceGlobal() || port.isInside(player.getLocation()))
+            // Town markets only tell the people in town: 100 towns would otherwise spam the whole server.
+            if ((Config.getInstance().getRestockAnnounceGlobal() && !port.isTownMarket()) || port.isInside(player.getLocation()))
                 Lang.get().message(player, Message.PORT_RESTOCKED, "[PORT]", port.getDisplayName());
         }
     }

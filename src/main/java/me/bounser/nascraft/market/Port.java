@@ -59,7 +59,7 @@ public class Port {
 
         Config config = Config.getInstance();
 
-        for (String identifier : global ? config.getGlobalGoods() : config.getPortGoods(id)) {
+        for (String identifier : goodIdentifiers()) {
 
             if (!config.getAllMaterials().contains(identifier)) {
                 Nascraft.getInstance().getLogger().warning("Port " + id + " references good '" + identifier + "' which is not defined in items.yml. Skipping.");
@@ -94,6 +94,32 @@ public class Port {
             }
         }
     }
+
+    /** The goods this market lists (ports.yml keys). */
+    protected java.util.Collection<String> goodIdentifiers() {
+        Config config = Config.getInstance();
+        return global ? config.getGlobalGoods() : config.getPortGoods(id);
+    }
+
+    /** Seed for a new good's 60-minute price window. Ports query it; a town market preloads it in one batch. */
+    public double initialHourValue(Item item) {
+        return me.bounser.nascraft.database.DatabaseManager.get().getDatabase().retrieveLastPrice(item);
+    }
+
+    /** False while a market is closed for trading (a frozen or removed town market). */
+    public boolean isTradingOpen() { return true; }
+
+    /** Highest stock a sale may push {@code item} to. */
+    public int sellCeiling(Item item) { return Integer.MAX_VALUE; }
+
+    /** Units one restock adds to {@code item}'s stock. */
+    public int restockAmount(Item item) { return item.getRestockAmount(); }
+
+    /** One good's restock: both the local and the shared (MariaDB) restock go through here. */
+    public void restockGood(Item item) { item.addStock(restockAmount(item)); }
+
+    /** Town markets are discovered from Nodes, not configured; they skip the exchange pages and Discord lists. */
+    public boolean isTownMarket() { return false; }
 
     public boolean isGlobal() { return global; }
 
@@ -137,8 +163,9 @@ public class Port {
             shared.restock(this);
             return;
         }
+        if (!isTradingOpen()) return;
         for (Item item : getParentItems())
-            if (!item.isPlayerOnly()) item.addStock(item.getRestockAmount());
+            if (!item.isPlayerOnly()) restockGood(item);
     }
 
     public Item getItem(String identifier) { return identifiers.get(identifier); }

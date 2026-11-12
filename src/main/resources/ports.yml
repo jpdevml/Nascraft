@@ -41,3 +41,74 @@ global-market:
 # No location-restricted markets. Remove legacy ports here on existing installs
 # (bundled resources are not copied over previously saved configuration files).
 ports: {}
+
+# Town markets (Bannerlord style): every Nodes town at market tier 1+ gets its own market on its own land.
+# The tier comes from Nodes' town-level perk ladder (MARKET perk, 0 = locked). Needs a Nodes build with the
+# town-levels API; without Nodes (or with an older build) this section does nothing.
+#   /market inside a town opens that town's market; /market list shows them all.
+#   Market id: town-<town uuid> (stable across renames); the display name follows the town's name.
+town-markets:
+  enabled: false
+  display-name: '<gold>[TOWN] Market</gold>'
+  poll-seconds: 60            # how often towns are re-read (new markets, tier changes, deleted towns)
+  location-cache-millis: 1000 # town-at-location lookups are cached per chunk for this long
+  # tier 0 (perk locked or town lost its level): remove = market closed and unlisted, open bazaar orders are
+  # closed into claims (escrow back to owners via /market claim); freeze = listed but closed, orders stay.
+  tier-0-behaviour: remove
+  restock:
+    amount: 64                # base restock per good; per-good 'restock-amount' overrides; tiers scale it
+  # Per tier: stock-cap per good (restock never fills past it), restock size (multiplier of the base amount, or
+  # an explicit 'amount'), restock interval, and the starting stock of a new market (fraction of the cap).
+  # A Nodes tier above the highest listed uses the highest listed.
+  tiers:
+    1: { stock-cap: 256,  starting-fill: 0.5, restock: { multiplier: 0.5,  min-minutes: 60, max-minutes: 90 } }
+    2: { stock-cap: 512,  starting-fill: 0.5, restock: { multiplier: 0.75, min-minutes: 50, max-minutes: 80 } }
+    3: { stock-cap: 1024, starting-fill: 0.5, restock: { multiplier: 1.0,  min-minutes: 45, max-minutes: 70 } }
+    4: { stock-cap: 2048, starting-fill: 0.5, restock: { multiplier: 1.5,  min-minutes: 35, max-minutes: 60 } }
+    5: { stock-cap: 4096, starting-fill: 0.5, restock: { multiplier: 2.0,  min-minutes: 30, max-minutes: 45 } }
+  # Price follows physical stock against the cap: price x e^(weight x (pivot - stock/cap)). With weight 0.6 an
+  # empty market charges ~35% more, a full one ~26% less. Players may sell past the cap (at that worse price) up
+  # to max-fill x cap; 0 = no ceiling.
+  scarcity: { weight: 0.6, pivot: 0.5, max-fill: 2.0 }
+  # What the town's land produces (Nodes, per income period) boosts that good's restock and discounts its price.
+  # A LIST because Nodes keys may contain ':' or '.' (CrusalisCore ids such as 'nodes:ancient_fossil').
+  #   key: Nodes item key (Material name for vanilla), good: Nascraft good id (items.yml),
+  #   restock-per-unit: extra restock units per produced unit, max-bonus: cap on that (0 = none),
+  #   price-discount: price cut while the town produces any (0-0.9).
+  production:
+    - { key: WHEAT,       good: wheat,       restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: POTATO,      good: potato,      restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: WHEAT_SEEDS, good: wheat_seeds, restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: OAK_LOG,     good: oak_log,     restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: SPRUCE_LOG,  good: spruce_log,  restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: BIRCH_LOG,   good: birch_log,   restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: COBBLESTONE, good: cobblestone, restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: STONE,       good: stone,       restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: SAND,        good: sand,        restock-per-unit: 2, max-bonus: 256, price-discount: 0.15 }
+    - { key: BEEF,        good: beef,        restock-per-unit: 1, max-bonus: 128, price-discount: 0.15 }
+    - { key: MUTTON,      good: mutton,      restock-per-unit: 1, max-bonus: 128, price-discount: 0.15 }
+    - { key: PORKCHOP,    good: porkchop,    restock-per-unit: 1, max-bonus: 128, price-discount: 0.15 }
+  performance:
+    price-model: false        # noise/trends/news on town goods (one DB transaction per town per tick on MariaDB)
+    record-history: false     # price history rows for town goods (3 rows per good every 5 minutes)
+  # The goods every town market lists, with per-good overrides exactly like a port's goods (initial-price,
+  # tax, elasticity, restock-amount, liquidity, ...) plus 'cap-multiplier' (scales the tier's stock cap).
+  # Every good must exist in items.yml. Player-backed resources (iron, gold, gunpowder, coal) are left out on
+  # purpose: a per-town order book would split their liquidity; add them with 'liquidity: player-only' if wanted.
+  goods:
+    oak_log:     { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    spruce_log:  { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    birch_log:   { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    oak_planks:  { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 2 }
+    cobblestone: { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 2 }
+    stone:       { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    dirt:        { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 2 }
+    sand:        { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    glass:       { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 0.5 }
+    bamboo:      { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    wheat:       { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    potato:      { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    wheat_seeds: { elasticity: 0, tax: { buy: 0.25, sell: 0.25 } }
+    beef:        { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 0.5 }
+    mutton:      { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 0.5 }
+    porkchop:    { elasticity: 0, tax: { buy: 0.25, sell: 0.25 }, cap-multiplier: 0.5 }

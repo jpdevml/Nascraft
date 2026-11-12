@@ -116,6 +116,9 @@ public final class Nascraft extends JavaPlugin {
 
         Bukkit.getPluginManager().registerEvents(new EventsManager(), this);
 
+        // Town markets (Nodes, reflection only): polls towns; idle while disabled or Nodes lacks the API.
+        me.bounser.nascraft.market.town.TownMarketSync.get().start();
+
         // Exchange pages (CrusalisScreens) and their placeholders. Screens may enable after us, so wait a tick.
         if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI"))
             new me.bounser.nascraft.web.ExchangePlaceholders().register();
