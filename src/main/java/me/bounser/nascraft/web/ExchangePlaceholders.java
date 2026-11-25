@@ -256,10 +256,7 @@ public final class ExchangePlaceholders extends PlaceholderExpansion {
     private static int inventory(Player player, Item item) {
         if (player == null) return 0;
         org.bukkit.inventory.ItemStack target = item.getItemStack(); // a clone: take it once, not once per slot
-        int count = 0;
-        for (org.bukkit.inventory.ItemStack stack : player.getInventory().getStorageContents())
-            if (stack != null && stack.isSimilar(target)) count += stack.getAmount();
-        return count;
+        return me.bounser.nascraft.market.CoreGoods.count(player.getInventory(), target);
     }
 
     private static long shares(Player player, Item item) {

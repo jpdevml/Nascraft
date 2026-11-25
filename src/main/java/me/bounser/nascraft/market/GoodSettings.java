@@ -27,6 +27,8 @@ public class GoodSettings {
     private double volatility;
     private double reversion = 0.02;
     private double depth = 128;
+    // The market buys the good from players but never sells it back (trade goods that only convert into coins).
+    private boolean sellOnly;
 
     public GoodSettings(float initialPrice,
                         float elasticity,
@@ -82,6 +84,13 @@ public class GoodSettings {
         this.depth = depth;
         return this;
     }
+
+    public GoodSettings sellOnly(boolean sellOnly) {
+        this.sellOnly = sellOnly;
+        return this;
+    }
+
+    public boolean isSellOnly() { return sellOnly; }
 
     public double getVolatility() { return volatility; }
     public double getReversion() { return reversion; }

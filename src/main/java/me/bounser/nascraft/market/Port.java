@@ -116,7 +116,10 @@ public class Port {
     public int restockAmount(Item item) { return item.getRestockAmount(); }
 
     /** One good's restock: both the local and the shared (MariaDB) restock go through here. */
-    public void restockGood(Item item) { item.addStock(restockAmount(item)); }
+    public void restockGood(Item item) {
+        if (item.isSellOnly()) item.shipOut(restockAmount(item));
+        else item.addStock(restockAmount(item));
+    }
 
     /** Town markets are discovered from Nodes, not configured; they skip the exchange pages and Discord lists. */
     public boolean isTownMarket() { return false; }
@@ -171,7 +174,7 @@ public class Port {
     public Item getItem(String identifier) { return identifiers.get(identifier); }
 
     public Item getItem(ItemStack itemStack) {
-        for (Item item : items) if (itemStack.isSimilar(item.getItemStack())) return item;
+        for (Item item : items) if (CoreGoods.matches(itemStack, item.getItemStack())) return item;
         return null;
     }
 

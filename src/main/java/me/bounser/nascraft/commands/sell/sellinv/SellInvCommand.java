@@ -1,5 +1,6 @@
 package me.bounser.nascraft.commands.sell.sellinv;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.Nascraft;
 import me.bounser.nascraft.commands.Command;
 import me.bounser.nascraft.config.Config;
@@ -7,7 +8,6 @@ import me.bounser.nascraft.config.lang.Lang;
 import me.bounser.nascraft.config.lang.Message;
 import me.bounser.nascraft.market.MarketManager;
 import me.bounser.nascraft.market.Port;
-import net.kyori.adventure.platform.bukkit.BukkitComponentSerializer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
@@ -115,7 +115,7 @@ public class SellInvCommand extends Command {
         Component title = MiniMessage.miniMessage().deserialize(Lang.get().message(Message.SELL_TITLE));
 
         Inventory inventory = Bukkit.createInventory(null, Config.getInstance().getGetSellMenuSize(),
-                BukkitComponentSerializer.legacy().serialize(title));
+                PaperAudiences.legacy().serialize(title));
 
         insertFillingPanes(inventory);
         insertSellButton(inventory);
@@ -158,13 +158,13 @@ public class SellInvCommand extends Command {
         if (meta == null) return;
 
         Component name = MiniMessage.miniMessage().deserialize(Lang.get().message(Message.SELL_BUTTON_NAME));
-        meta.setDisplayName(BukkitComponentSerializer.legacy().serialize(name));
+        meta.setDisplayName(PaperAudiences.legacy().serialize(name));
 
         List<String> lore = new ArrayList<>();
 
         for (String line : Lang.get().message(Message.SELL_BUTTON_LORE).replace("[WORTH-LIST]", "").split("\\n")) {
             Component loreLine = MiniMessage.miniMessage().deserialize(line);
-            lore.add(BukkitComponentSerializer.legacy().serialize(loreLine));
+            lore.add(PaperAudiences.legacy().serialize(loreLine));
         }
 
         meta.setLore(lore);
@@ -184,7 +184,7 @@ public class SellInvCommand extends Command {
         if (meta == null) return;
 
         Component displayNameComponent = MiniMessage.miniMessage().deserialize(Lang.get().message(Message.SELL_CLOSE));
-        meta.setDisplayName(BukkitComponentSerializer.legacy().serialize(displayNameComponent));
+        meta.setDisplayName(PaperAudiences.legacy().serialize(displayNameComponent));
 
         closeButton.setItemMeta(meta);
 
@@ -204,13 +204,13 @@ public class SellInvCommand extends Command {
         if (meta == null) return;
 
         Component displayNameComponent = MiniMessage.miniMessage().deserialize(Lang.get().message(Message.SELL_HELP_TITLE));
-        meta.setDisplayName(BukkitComponentSerializer.legacy().serialize(displayNameComponent));
+        meta.setDisplayName(PaperAudiences.legacy().serialize(displayNameComponent));
 
         List<String> lore = new ArrayList<>();
 
         for (String line : Lang.get().message(Message.SELL_HELP_LORE).split("\\n")) {
             Component loreComponent = MiniMessage.miniMessage().deserialize(line);
-            lore.add(BukkitComponentSerializer.legacy().serialize(loreComponent));
+            lore.add(PaperAudiences.legacy().serialize(loreComponent));
         }
 
         meta.setLore(lore);

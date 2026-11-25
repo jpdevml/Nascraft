@@ -333,6 +333,6 @@ public class InventoryListener implements Listener {
     }
 
     private void scheduleClose(Player player) {
-        Bukkit.getScheduler().runTask(Nascraft.getInstance(), player::closeInventory);
+        Bukkit.getScheduler().runTask(Nascraft.getInstance(), () -> player.closeInventory());
     }
 }

@@ -378,6 +378,11 @@ public class Config {
         if (!liquidity.equals("managed") && !liquidity.equals("player-only"))
             throw new IllegalArgumentException("Unknown liquidity mode for " + portId + "/" + identifier + ": " + liquidity);
         boolean playerOnly = liquidity.equals("player-only");
+        boolean sellOnly;
+        if (ports.contains(override + ".sell-only")) sellOnly = ports.getBoolean(override + ".sell-only");
+        else sellOnly = items.getBoolean(item + ".sell-only", false);
+        if (sellOnly && playerOnly)
+            throw new IllegalArgumentException("sell-only needs managed liquidity: " + portId + "/" + identifier);
         if (playerOnly) {
             startingStock = 0;
             restockAmount = 0;
@@ -395,7 +400,8 @@ public class Config {
 
         return new GoodSettings(initialPrice, elasticity, support, resistance, noiseIntensity,
                 taxBuy, taxSell, lowLimit, highLimit, restricted, startingStock, restockAmount, playerOnly)
-                .market(volatility, reversion, depth);
+                .market(volatility, reversion, depth)
+                .sellOnly(sellOnly);
     }
 
     private double resolveDouble(String portPath, String itemPath, double fallback) {
@@ -445,6 +451,17 @@ public class Config {
     public ItemStack getItemStackOfItem(String identifier) {
 
         ItemStack itemStack = null;
+
+        // A CrusalisCore item: Core mints it (art, name, lore) and the market matches it by its Core id.
+        if (items.contains("items." + identifier + ".core-item")) {
+            String coreId = items.getString("items." + identifier + ".core-item");
+            itemStack = me.bounser.nascraft.market.CoreGoods.create(coreId).orElse(null);
+            if (itemStack == null) {
+                Nascraft.getInstance().getLogger().severe("Couldn't load item with identifier: " + identifier);
+                Nascraft.getInstance().getLogger().severe("Reason: CrusalisCore has no item " + coreId + " (or isn't installed)");
+            }
+            return itemStack;
+        }
 
         if (items.contains("items." + identifier + ".item-stack"))
             itemStack = items.getSerializable("items." + identifier + ".item-stack", ItemStack.class);

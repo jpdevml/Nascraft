@@ -111,11 +111,10 @@ public final class ExchangePages {
         for (Port market : markets()) {
             for (Item item : market.getParentItems()) {
                 Path icon = dir.resolve("nascraft-icon-" + item.getIdentifier() + ".png");
-                String material = item.getItemStack().getType().getKey().getKey();
-                String identifier = item.getIdentifier();
+                String[] names = iconNames(item);
                 ops.add(() -> {
-                    if (!copy("/web/icons/" + material + ".png", icon, false) && !Files.exists(icon))
-                        copy("/web/icons/" + identifier + ".png", icon, false);
+                    if (!copy("/web/icons/" + names[0] + ".png", icon, false) && !Files.exists(icon))
+                        copy("/web/icons/" + names[1] + ".png", icon, false);
                 });
             }
             List<Config.BazaarCategory> cats = Config.getInstance().getBazaarCategories(market);
@@ -172,8 +171,20 @@ public final class ExchangePages {
     }
 
     static String icon(Item item) {
-        return Files.exists(dir().resolve("nascraft-icon-" + item.getIdentifier() + ".png"))
-                ? "nascraft-icon-" + item.getIdentifier() + ".png" : "nascraft-crate.svg";
+        String file = "nascraft-icon-" + item.getIdentifier() + ".png";
+        if (Files.exists(dir().resolve(file))) return file;
+        // Not copied yet (that happens off-thread after planning): a bundled icon will be there by the time it's shown.
+        for (String name : iconNames(item))
+            if (ExchangePages.class.getResource("/web/icons/" + name + ".png") != null) return file;
+        return "nascraft-crate.svg";
+    }
+
+    /** Bundled icon names to try, in order. A Core good is a reskinned base item: its own icon beats the material's. */
+    private static String[] iconNames(Item item) {
+        String material = item.getItemStack().getType().getKey().getKey();
+        String identifier = item.getIdentifier();
+        return me.bounser.nascraft.market.CoreGoods.id(item.getItemStack()) != null
+                ? new String[]{identifier, material} : new String[]{material, identifier};
     }
 
     private static String head(String title) {
@@ -289,13 +300,19 @@ public final class ExchangePages {
         }
         b.append("    </div>\n    <div class=\"right\">\n");
         String trade = "market trade %s " + m + " " + id + " %s";
-        b.append("      <div class=\"panel\"><div class=\"ph\">").append(book ? "Trade now" : "Goods").append("</div>\n        <div class=\"row\"><span class=\"lbl\">Buy</span>");
-        for (int n : new int[]{1, 16, 64}) b.append(button("buy", trade.formatted("buy", n), "×" + n, ph("buy", item, n)));
-        b.append("</div>\n        <div class=\"row\"><span class=\"lbl\">Sell</span>");
+        boolean sellOnly = item.isSellOnly();
+        b.append("      <div class=\"panel\"><div class=\"ph\">").append(book ? "Trade now" : sellOnly ? "Sell to the market" : "Goods").append("</div>\n");
+        if (!sellOnly) {
+            b.append("        <div class=\"row\"><span class=\"lbl\">Buy</span>");
+            for (int n : new int[]{1, 16, 64}) b.append(button("buy", trade.formatted("buy", n), "×" + n, ph("buy", item, n)));
+            b.append("</div>\n");
+        }
+        b.append("        <div class=\"row\"><span class=\"lbl\">Sell</span>");
         for (int n : new int[]{1, 16}) b.append(button("sell", trade.formatted("sell", n), "×" + n, ph("sell", item, n)));
         b.append(button("sell", trade.formatted("sell", "all"), "All", ph("sell", item, "all")));
         b.append("</div>\n      </div>\n");
-        if (!book) {
+        // Trade goods only turn into coin: no shares on them either.
+        if (!book && !sellOnly) {
             String share = "market shares %s " + m + " " + id + " %s";
             b.append("      <div class=\"panel shares\"><div class=\"ph\">Shares</div>\n        <div class=\"row\"><span class=\"lbl\">Buy</span>");
             for (int n : new int[]{1, 10, 100}) b.append(button("buy", share.formatted("buy", n), "×" + n, ph("sb", item, n)));
@@ -308,7 +325,7 @@ public final class ExchangePages {
                               <div><small>Worth</small>%s</div><div class="pl"><small>P/L</small>%s</div></div>
                           </div>
                     """.formatted(ph("shstate", item), ph("shdir", item), ph("sh", item), ph("shc", item), ph("shv", item), ph("shpl", item)));
-        } else {
+        } else if (book) {
             b.append("      <div class=\"panel orders\"><div class=\"ph\">Post an order</div>\n");
             b.append(orderBox(item));
             b.append("      </div>\n");

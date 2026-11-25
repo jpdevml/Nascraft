@@ -1,5 +1,6 @@
 package me.bounser.nascraft.commands.sell.sellinv;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.Nascraft;
 import me.bounser.nascraft.config.Config;
 import me.bounser.nascraft.config.lang.Lang;
@@ -11,7 +12,6 @@ import me.bounser.nascraft.managers.currencies.CurrenciesManager;
 import me.bounser.nascraft.market.MarketManager;
 import me.bounser.nascraft.market.Port;
 import me.bounser.nascraft.market.unit.Item;
-import net.kyori.adventure.platform.bukkit.BukkitComponentSerializer;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -136,7 +136,7 @@ public class SellInvListener implements Listener {
 
                 ItemStack stack = clickedInventory.getItem(i);
 
-                if (stack == null || stack.getType().isAir() || !stack.isSimilar(clicked)) continue;
+                if (stack == null || stack.getType().isAir() || !me.bounser.nascraft.market.CoreGoods.matches(stack, clicked)) continue;
 
                 if (!canDeposit(player, port, playerDeposits, item, stack.getAmount())) return;
 
@@ -437,11 +437,11 @@ public class SellInvListener implements Listener {
     }
 
     private void scheduleClose(Player player) {
-        Bukkit.getScheduler().runTask(Nascraft.getInstance(), player::closeInventory);
+        Bukkit.getScheduler().runTask(Nascraft.getInstance(), () -> player.closeInventory());
     }
 
     private String legacy(String miniMessage) {
-        return BukkitComponentSerializer.legacy().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
+        return PaperAudiences.legacy().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
     }
 
     private List<String> legacyLines(String miniMessage) {

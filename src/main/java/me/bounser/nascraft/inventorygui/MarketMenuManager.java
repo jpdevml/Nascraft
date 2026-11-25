@@ -1,5 +1,6 @@
 package me.bounser.nascraft.inventorygui;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.commands.sell.sellinv.SellInvListener;
 import me.bounser.nascraft.config.Config;
 import me.bounser.nascraft.config.lang.Lang;
@@ -10,7 +11,6 @@ import me.bounser.nascraft.formatter.Style;
 import me.bounser.nascraft.market.Port;
 import me.bounser.nascraft.market.OrderBook;
 import me.bounser.nascraft.market.unit.Item;
-import net.kyori.adventure.platform.bukkit.BukkitComponentSerializer;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -273,7 +273,7 @@ public class MarketMenuManager {
     // Shared GUI helpers:
 
     public String legacy(String miniMessage) {
-        return BukkitComponentSerializer.legacy().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
+        return PaperAudiences.legacy().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
     }
 
     public List<String> legacyLines(String miniMessage) {
@@ -344,7 +344,7 @@ public class MarketMenuManager {
         String itemLore = lore
                 .replace("[PRICE]", item.isPlayerOnly() ? "Player orders" : Formatter.format(item.getCurrency(), item.getPrice().getValue(), Style.ROUND_BASIC))
                 .replace("[SELL-PRICE]", item.isPlayerOnly() && playerSell == 0 ? "No matching orders" : Formatter.format(item.getCurrency(), item.isPlayerOnly() ? playerSell : item.sellPrice(1), Style.ROUND_BASIC))
-                .replace("[BUY-PRICE]", item.isPlayerOnly() && playerBuy == 0 ? "No matching orders" : Formatter.format(item.getCurrency(), item.isPlayerOnly() ? playerBuy : item.buyPrice(1), Style.ROUND_BASIC));
+                .replace("[BUY-PRICE]", item.isSellOnly() ? "Not sold here" : item.isPlayerOnly() && playerBuy == 0 ? "No matching orders" : Formatter.format(item.getCurrency(), item.isPlayerOnly() ? playerBuy : item.buyPrice(1), Style.ROUND_BASIC));
 
         String changeFormatted;
 

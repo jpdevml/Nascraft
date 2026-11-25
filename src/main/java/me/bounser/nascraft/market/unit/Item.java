@@ -1,5 +1,6 @@
 package me.bounser.nascraft.market.unit;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.Nascraft;
 import me.bounser.nascraft.api.events.Action;
 import me.bounser.nascraft.api.events.TransactionCompletedEvent;
@@ -15,6 +16,7 @@ import me.bounser.nascraft.formatter.RoundUtils;
 import me.bounser.nascraft.managers.InventoryManager;
 import me.bounser.nascraft.managers.currencies.CurrenciesManager;
 import me.bounser.nascraft.managers.currencies.Currency;
+import me.bounser.nascraft.market.CoreGoods;
 import me.bounser.nascraft.market.GoodSettings;
 import me.bounser.nascraft.market.MarketManager;
 import me.bounser.nascraft.managers.MoneyManager;
@@ -23,7 +25,6 @@ import me.bounser.nascraft.market.OrderBook;
 import me.bounser.nascraft.config.Config;
 import me.bounser.nascraft.formatter.Style;
 import me.bounser.nascraft.market.unit.stats.ItemStats;
-import net.kyori.adventure.platform.bukkit.BukkitComponentSerializer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -58,6 +59,8 @@ public class Item {
     private int stock;
     private final int restockAmount;
     private final boolean playerOnly;
+
+    private final boolean sellOnly;
 
     private ItemStats itemStats;
 
@@ -95,6 +98,7 @@ public class Item {
         this.stock = settings.getStartingStock();
         this.restockAmount = settings.getRestockAmount();
         this.playerOnly = settings.isPlayerOnly();
+        this.sellOnly = settings.isSellOnly();
 
         itemStats = new ItemStats(this);
     }
@@ -114,6 +118,7 @@ public class Item {
         this.restricted = parent.isPriceRestricted();
         this.restockAmount = 0;
         this.playerOnly = parent.isPlayerOnly();
+        this.sellOnly = parent.isSellOnly();
 
         setupAlias(alias);
     }
@@ -124,14 +129,14 @@ public class Item {
 
         Component miniMessageAlias = MiniMessage.miniMessage().deserialize(alias);
 
-        this.formattedAlias = BukkitComponentSerializer.legacy().serialize(miniMessageAlias);
+        this.formattedAlias = PaperAudiences.legacy().serialize(miniMessageAlias);
 
         this.alias = extractPlainText(miniMessageAlias);
 
         if (alias.equals(formattedAlias)) {
             taggedAlias = Lang.get().message(Message.DEFAULT_ITEM_FORMAT).replace("[ALIAS]", alias);
             Component defaultMiniMessageAlias = MiniMessage.miniMessage().deserialize(taggedAlias);
-            formattedAlias = BukkitComponentSerializer.legacy().serialize(defaultMiniMessageAlias);
+            formattedAlias = PaperAudiences.legacy().serialize(defaultMiniMessageAlias);
         }
     }
 
@@ -177,6 +182,11 @@ public class Item {
 
     public double buy(int amount, UUID uuid, boolean feedback) {
         if (amount <= 0) return 0;
+        if (sellOnly) {
+            Player buyer = Bukkit.getPlayer(uuid);
+            if (buyer != null && feedback) buyer.sendMessage("The market only buys " + getName() + "; it doesn't sell it.");
+            return 0;
+        }
         if (playerOnly) {
             Player buyer = Bukkit.getPlayer(uuid);
             if (buyer == null || !buyer.isOnline()) return 0;
@@ -299,7 +309,7 @@ public class Item {
 
     /** Only the deposit GUI should call this, after taking ownership of a tracked ORIGINAL stack. */
     public double sellEscrowed(ItemStack original, UUID uuid) {
-        if (original == null || !original.isSimilar(itemStack) || original.getAmount() <= 0) return -1;
+        if (original == null || !CoreGoods.matches(original, itemStack) || original.getAmount() <= 0) return -1;
         return sellInternal(original.getAmount(), uuid, false, true);
     }
 
@@ -362,7 +372,7 @@ public class Item {
 
         operationItemStack.setAmount(1);
 
-        if (!escrowed && !player.getInventory().containsAtLeast(operationItemStack, amount)) {
+        if (!escrowed && !CoreGoods.containsAtLeast(player.getInventory(), operationItemStack, amount)) {
             Lang.get().message(player, Message.NOT_ENOUGH_ITEMS);
             return -1;
         }
@@ -370,10 +380,8 @@ public class Item {
         double worth = price.getProjectedCost(amount*multiplier, price.getSellTaxMultiplier());
 
         if (!escrowed) {
-            operationItemStack.setAmount(amount);
-            Map<Integer, ItemStack> remaining = player.getInventory().removeItem(operationItemStack);
-            if (!remaining.isEmpty()) {
-                int notRemoved = remaining.values().stream().mapToInt(ItemStack::getAmount).sum();
+            int notRemoved = CoreGoods.remove(player.getInventory(), operationItemStack, amount);
+            if (notRemoved > 0) {
                 if (notRemoved < amount) InventoryManager.addItemsToInventory(player, operationItemStack, amount - notRemoved);
                 return -1;
             }
@@ -480,6 +488,9 @@ public class Item {
 
     public boolean isPlayerOnly() { return playerOnly; }
 
+    /** The market buys this good but never sells it. */
+    public boolean isSellOnly() { return sellOnly; }
+
     public int getStock() { return parent != null ? parent.getStock() : playerOnly ? (int) Math.min(Integer.MAX_VALUE, OrderBook.get().available(this, true)) : stock; }
 
     public int getRestockAmount() { return restockAmount; }
@@ -499,6 +510,17 @@ public class Item {
         if (playerOnly) return;
         this.stock = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) stock + amount));
         if (price.hasLocalModel()) price.updateValue();
+    }
+
+    /**
+     * A sell-only good's restock runs the other way: nobody buys it back, so the market ships {@code amount} out,
+     * easing its stock and price curve back toward the start and letting a price players sold down recover.
+     */
+    public void shipOut(int amount) {
+        if (parent != null) { parent.shipOut(amount); return; }
+        if (playerOnly || amount <= 0) return;
+        this.stock = Math.max(0, stock - amount);
+        price.relieve(amount);
     }
 
     /** The parent's raw stock field: never an order-book query (player-only goods report 0). */

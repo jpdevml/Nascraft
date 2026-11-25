@@ -44,7 +44,7 @@ public final class OrderBook {
     private static boolean sameGood(String data, ItemStack configured) throws IOException, ClassNotFoundException {
         ItemStack decoded = DECODED.get(data);
         if (decoded == null) { decoded = decode(data); DECODED.put(data, decoded); }
-        return decoded.isSimilar(configured);
+        return CoreGoods.matches(decoded, configured);
     }
 
     /** Drop the exchange pages' cached reads this change made stale, so the actor sees it on the next refresh. */
@@ -274,12 +274,10 @@ public final class OrderBook {
     /** Never remove by material alone: remove only the exact configured stack and verify the result. */
     private boolean takeItems(Player player, Item item, int amount) {
         ItemStack stack = item.getItemStack(); stack.setAmount(1);
-        if (!player.getInventory().containsAtLeast(stack, amount)) return false;
-        stack.setAmount(amount);
-        Map<Integer, ItemStack> leftover = player.getInventory().removeItem(stack);
-        if (leftover.isEmpty()) return true;
+        if (!CoreGoods.containsAtLeast(player.getInventory(), stack, amount)) return false;
+        int missing = CoreGoods.remove(player.getInventory(), stack, amount);
+        if (missing == 0) return true;
         // A concurrent inventory plugin may have interfered; return what was actually removed.
-        int missing = leftover.values().stream().mapToInt(ItemStack::getAmount).sum();
         if (missing < amount) InventoryManager.addItemsToInventory(player, item.getItemStack(), amount - missing);
         return false;
     }

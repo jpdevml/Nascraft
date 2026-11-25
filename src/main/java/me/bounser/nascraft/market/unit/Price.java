@@ -257,6 +257,12 @@ public class Price {
         updateValue();
     }
 
+    /** Moves the curve's stock {@code amount} back toward 0, where the price is the initial price. */
+    public void relieve(float amount) {
+        stock = stock > 0 ? Math.max(0, stock - amount) : Math.min(0, stock + amount);
+        updateValue();
+    }
+
     public void enforceLimits() {
         value = Math.min(value, topLimit);
         value = Math.max(value, lowLimit);

@@ -197,9 +197,7 @@ public class MarketCommand extends Command {
                 }
                 int units;
                 if (args[4].equalsIgnoreCase("all")) {
-                    units = 0;
-                    for (org.bukkit.inventory.ItemStack stack : player.getInventory().getStorageContents())
-                        if (stack != null && stack.isSimilar(item.getItemStack())) units += stack.getAmount();
+                    units = me.bounser.nascraft.market.CoreGoods.count(player.getInventory(), item.getItemStack());
                     if (buy || units == 0) { player.sendMessage("You carry no " + item.getName() + "."); return true; }
                 } else units = (int) Math.min(100000, parse(args[4]));
                 if (units <= 0) { player.sendMessage("Choose an amount."); return true; }

@@ -19,7 +19,6 @@ import me.bounser.nascraft.inventorygui.MarketMenuManager;
 import me.bounser.nascraft.managers.EventsManager;
 import me.bounser.nascraft.market.MarketManager;
 import me.bounser.nascraft.config.Config;
-import net.kyori.adventure.platform.bukkit.BukkitAudiences;
 import net.milkbowl.vault.permission.Permission;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.RegisteredServiceProvider;
@@ -34,7 +33,7 @@ public final class Nascraft extends JavaPlugin {
     private static Economy economy = null;
     private static Permission perms = null;
 
-    private BukkitAudiences adventure;
+    private PaperAudiences adventure;
 
     public static Nascraft getInstance() { return main; }
 
@@ -47,7 +46,7 @@ public final class Nascraft extends JavaPlugin {
 
         Config config = Config.getInstance();
 
-        this.adventure = BukkitAudiences.create(this);
+        this.adventure = new PaperAudiences();
 
         if (!setupEconomy()) {
             getLogger().severe("Vault (or an economy plugin) is not installed! Nascraft needs Vault to handle money.");
@@ -183,7 +182,7 @@ public final class Nascraft extends JavaPlugin {
         return perms != null;
     }
 
-    public BukkitAudiences adventure() {
+    public PaperAudiences adventure() {
         if (this.adventure == null) {
             throw new IllegalStateException("Tried to access Adventure when the plugin was disabled!");
         }

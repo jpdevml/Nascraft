@@ -1,11 +1,11 @@
 package me.bounser.nascraft.commands.admin.nascraft;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.Nascraft;
 import me.bounser.nascraft.database.DatabaseManager;
 import me.bounser.nascraft.database.commands.resources.Trade;
 import me.bounser.nascraft.formatter.Formatter;
 import me.bounser.nascraft.formatter.Style;
-import net.kyori.adventure.platform.bukkit.BukkitComponentSerializer;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -253,7 +253,7 @@ public class NascraftLogListener implements Listener {
     }
 
     private static String legacy(String miniMessage) {
-        return BukkitComponentSerializer.legacy().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
+        return PaperAudiences.legacy().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
     }
 
     private static UUID parseUUID(String uuidString) {

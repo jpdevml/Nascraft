@@ -100,7 +100,7 @@ public final class Portfolio {
 
     public static boolean tradable(Item item) {
         // Not on town markets: they can disappear (town deleted / tier 0), which would strand the shares.
-        return item != null && item.isParent() && !item.isPlayerOnly() && !item.getPort().isTownMarket()
+        return item != null && item.isParent() && !item.isPlayerOnly() && !item.isSellOnly() && !item.getPort().isTownMarket()
                 && Config.getInstance().getSharesEnabled();
     }
 

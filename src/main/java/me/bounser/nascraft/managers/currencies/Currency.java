@@ -1,8 +1,8 @@
 package me.bounser.nascraft.managers.currencies;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.Nascraft;
 import me.bounser.nascraft.formatter.Formatter;
-import net.kyori.adventure.platform.bukkit.BukkitComponentSerializer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 

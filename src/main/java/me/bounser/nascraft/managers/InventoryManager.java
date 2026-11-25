@@ -46,13 +46,11 @@ public class InventoryManager {
     }
 
     public static boolean containsAtLeast(Player player, ItemStack itemStack, int amount) {
-        return player.getInventory().containsAtLeast(itemStack, amount);
+        return me.bounser.nascraft.market.CoreGoods.containsAtLeast(player.getInventory(), itemStack, amount);
     }
 
     public static void removeItems(Player player, ItemStack itemStack, int amount) {
-        ItemStack operation = itemStack.clone();
-        operation.setAmount(amount);
-        player.getInventory().removeItem(operation);
+        me.bounser.nascraft.market.CoreGoods.remove(player.getInventory(), itemStack, amount);
     }
 
 }

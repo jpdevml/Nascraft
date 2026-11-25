@@ -1,10 +1,10 @@
 package me.bounser.nascraft.config.lang;
 
+import me.bounser.nascraft.PaperAudiences;
 import me.bounser.nascraft.Nascraft;
 import me.bounser.nascraft.config.Config;
 import me.bounser.nascraft.formatter.Formatter;
 import me.bounser.nascraft.formatter.Separator;
-import net.kyori.adventure.platform.bukkit.BukkitAudiences;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -20,13 +20,13 @@ public class Lang {
     private YamlConfiguration englishDefaults;
 
     private final MiniMessage miniMessage;
-    private final BukkitAudiences audience;
+    private final PaperAudiences audience;
 
     private static Lang instance;
 
     public static Lang get() { return instance == null ? instance = new Lang() : instance; }
 
-    public BukkitAudiences getAudience() { return audience; }
+    public PaperAudiences getAudience() { return audience; }
 
 
     private Lang() {

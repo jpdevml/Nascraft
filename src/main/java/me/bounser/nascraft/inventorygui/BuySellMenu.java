@@ -89,7 +89,7 @@ public final class BuySellMenu {
 
             int slot = buyButtons.get(amount);
 
-            if (slot < 0 || slot >= gui.getSize()) continue;
+            if (slot < 0 || slot >= gui.getSize() || item.isSellOnly()) continue;
 
             String name = manager.legacy(Lang.get().message(Message.GUI_BUYSELL_BUY_BUTTONS_NAME)
                     .replace("[AMOUNT]", String.valueOf(amount)));
