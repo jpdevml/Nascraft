@@ -58,6 +58,7 @@ public class Item {
 
     private int stock;
     private final int restockAmount;
+    private final int startingStock;
     private final boolean playerOnly;
 
     private final boolean sellOnly;
@@ -97,6 +98,7 @@ public class Item {
 
         this.stock = settings.getStartingStock();
         this.restockAmount = settings.getRestockAmount();
+        this.startingStock = settings.getStartingStock();
         this.playerOnly = settings.isPlayerOnly();
         this.sellOnly = settings.isSellOnly();
 
@@ -117,6 +119,7 @@ public class Item {
         this.price = parent.getPrice();
         this.restricted = parent.isPriceRestricted();
         this.restockAmount = 0;
+        this.startingStock = 0;
         this.playerOnly = parent.isPlayerOnly();
         this.sellOnly = parent.isSellOnly();
 
@@ -510,6 +513,17 @@ public class Item {
         if (playerOnly) return;
         this.stock = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) stock + amount));
         if (price.hasLocalModel()) price.updateValue();
+    }
+
+    /**
+     * A located port's restock: refills the shelf toward the good's starting stock (never past it) and eases the
+     * price curve back toward the initial price, so a price players bought up, or sold down, recovers over time.
+     */
+    public void replenish(int amount) {
+        if (parent != null) { parent.replenish(amount); return; }
+        if (playerOnly || amount <= 0) return;
+        if (stock < startingStock) this.stock = (int) Math.min(startingStock, (long) stock + amount);
+        price.relieve(amount);
     }
 
     /**

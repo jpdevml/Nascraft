@@ -63,6 +63,8 @@ public class DatabaseExecutor {
             if (!host.matches("[a-zA-Z0-9.:-]+") || !name.matches("[a-zA-Z0-9_]+")
                     || settings.getMysqlPort() < 1 || settings.getMysqlPort() > 65535)
                 throw new IllegalArgumentException("Invalid database.mysql host, port or name");
+            // The driver ships inside this jar: DriverManager, which only scans the server's own class path, cannot find it by URL.
+            config.setDriverClassName("org.mariadb.jdbc.Driver");
             config.setJdbcUrl("jdbc:mariadb://" + host + ":" + settings.getMysqlPort() + "/" + name
                     + "?sslMode=" + (settings.getMysqlSsl() ? "verify-full" : "disable"));
             config.setUsername(settings.getMysqlUser());

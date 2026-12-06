@@ -118,7 +118,8 @@ public class Port {
     /** One good's restock: both the local and the shared (MariaDB) restock go through here. */
     public void restockGood(Item item) {
         if (item.isSellOnly()) item.shipOut(restockAmount(item));
-        else item.addStock(restockAmount(item));
+        else if (global) item.addStock(restockAmount(item));
+        else item.replenish(restockAmount(item));
     }
 
     /** Town markets are discovered from Nodes, not configured; they skip the exchange pages and Discord lists. */
