@@ -462,10 +462,19 @@ public final class OrderBook {
      * escrow becomes a claim for its owner (money for bids, the escrowed items for asks), exactly like a cancel,
      * in one transaction. Idempotent: on a shared database every shard may call it, only the first finds orders.
      * DB only (no Bukkit/Vault): safe off the main thread. Returns the number of orders closed, -1 on failure.
+     * <p>
+     * On a shared database the book mutex rows serialize this against fill/place/cancel, here as across shards, so
+     * it does not take this object's monitor: holding it through the transaction would stall every main-thread
+     * bazaar call until the commit. SQLite has no such row lock, so there the monitor still does the job.
      */
-    public synchronized int closeMarket(String marketId) {
+    public int closeMarket(String marketId) {
         boolean shared = me.bounser.nascraft.database.DatabaseManager.get().getDatabase()
                 instanceof me.bounser.nascraft.database.mysql.MariaDB;
+        if (shared) return closeOrders(marketId, true);
+        synchronized (this) { return closeOrders(marketId, false); }
+    }
+
+    private int closeOrders(String marketId, boolean shared) {
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             db.setAutoCommit(false);
             try {
