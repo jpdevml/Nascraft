@@ -269,10 +269,11 @@ public class Item {
         if (!limitReached) {
             stockItem.updateInternalValues(amount,
                     amount*price.getValue(),
-                    -amount*multiplier,
                     price.getValue()*(price.getBuyTaxMultiplier()-1)*amount*multiplier);
         }
 
+        // The moves getProjectedCost priced the trade along; see Price.getProjectedCost.
+        price.changeStock(-amount*multiplier);
         stockItem.addStock(-stockNeeded);
         price.impact(amount * multiplier);
 
@@ -406,10 +407,11 @@ public class Item {
         if (!limitReached) {
             stockItem.updateInternalValues(amount,
                     amount*price.getValue(),
-                    amount*multiplier,
                     price.getValue()*(1-price.getSellTaxMultiplier())*amount*multiplier);
         }
 
+        // The moves getProjectedCost priced the trade along; see Price.getProjectedCost.
+        price.changeStock(amount*multiplier);
         stockItem.addStock((int) (amount * multiplier));
         price.impact(-amount * multiplier);
 
@@ -426,10 +428,9 @@ public class Item {
         return price.getValuesPastHour();
     }
 
-    private void updateInternalValues(int operations, double volume, float stockChange, double taxes) {
+    private void updateInternalValues(int operations, double volume, double taxes) {
         this.operations += operations;
         this.volume += volume;
-        this.price.changeStock(stockChange);
         this.collectedTaxes += taxes;
     }
 

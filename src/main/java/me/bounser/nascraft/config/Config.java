@@ -161,10 +161,6 @@ public class Config {
         return config.getBoolean("market-control.closed", false);
     }
 
-    public boolean takeIntoAccountTax() {
-        return config.getBoolean("market-control.taxation.take-into-account-taxes", false);
-    }
-
     public boolean getMarketPermissionRequirement() {
         return config.getBoolean("market-control.market-permission", true);
     }

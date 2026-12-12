@@ -123,14 +123,4 @@ public class TownMarketSettingsTest {
         assertEquals("weight 0 = off", 1.0, Price.scarcityMultiplier(0, 512, 0, 0.5, 2), 0);
         assertEquals("no cap = off", 1.0, Price.scarcityMultiplier(0, 0, 0.6, 0.5, 2), 0);
     }
-
-    @Test public void tradeAverageMatchesClosedForm() {
-        // Selling 512 into an empty market of cap 512: mean of e^(0.6(0.5 - f)) for f in [0,1].
-        double expected = Math.exp(0.3) * (1 - Math.exp(-0.6)) / 0.6;
-        assertEquals(expected, Price.averageScarcity(0, 512, 512, 0.6, 0.5, 2), 1e-4);
-        assertEquals("direction does not matter", expected, Price.averageScarcity(512, 0, 512, 0.6, 0.5, 2), 1e-4);
-        assertEquals(Price.scarcityMultiplier(100, 512, 0.6, 0.5, 2), Price.averageScarcity(100, 100, 512, 0.6, 0.5, 2), 0);
-        // A big sale averages a worse price than the first unit.
-        assertTrue(Price.averageScarcity(512, 1024, 512, 0.6, 0.5, 2) < Price.scarcityMultiplier(512, 512, 0.6, 0.5, 2));
-    }
 }

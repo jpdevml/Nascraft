@@ -81,7 +81,6 @@ market-control:
   taxation:
     sell: 0.06
     buy: 0.04
-    take-into-account-taxes: false
 
   # Do players need the permission "nascraft.market" to trade?
   market-permission: true

@@ -4,6 +4,7 @@ import me.bounser.nascraft.config.Config;
 import me.bounser.nascraft.formatter.RoundUtils;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -241,19 +242,9 @@ public class Price {
     }
 
     public void changeStock(float change) {
-
-        if (Config.getInstance().takeIntoAccountTax()) {
-
-            if (change > 0) {
-                stock += change * (1 + (1-taxSell));
-            } else {
-                stock += change * taxBuy;
-            }
-
-        } else {
-            stock += change;
-        }
-
+        stock += change;
+        // Past a threshold the curve is flat: the stock stops there, as getProjectedCost prices it.
+        if (elasticity != 0) stock = (float) Math.max(upperStockThreshold, Math.min(lowerStockThreshold, stock));
         updateValue();
     }
 
@@ -373,74 +364,37 @@ public class Price {
 
     public List<Double> getValuesPastHour() { return hourValues; }
 
+    /**
+     * Money a managed trade of {@code stockChange} units moves (negative = bought from the market), tax included:
+     * the price integrated along the path the trade pushes the market through (see {@link PriceCurve}), so the
+     * state the trade leaves behind is the state the next trade is priced from. Item.buyManaged/sellManaged apply
+     * exactly these moves: changeStock (stock), addStock (physical: ceil on buys, floor on sells) and impact (factor).
+     * Rounded against the player, so rounding can't add up to money either.
+     */
     public double getProjectedCost(float stockChange, float tax) {
+        boolean buy = stockChange < 0;
+        double units = Math.abs((double) stockChange);
+        if (units == 0) return 0;
 
-        if (elasticity == 0)
-            return roundToDecimals(Math.abs((value * stockChange * tax)) * localTradeRatio(stockChange), precission);
+        double physicalMoved = buy ? -Math.ceil(units) : Math.floor(units);
 
-        float change;
+        double mid = curve().integral(stock, buy ? -1 : 1, factor, buy ? impactPerUnit() : -impactPerUnit(),
+                physicalStock(), physicalMoved / units, units);
 
-        if (Config.getInstance().takeIntoAccountTax()) {
-
-            if (stockChange > 0) {
-                change = stockChange * (1 + (1-taxSell));
-            } else {
-                change = stockChange * taxBuy;
-            }
-
-        } else {
-            change = stockChange;
-        }
-
-        double cost = integratePiecewise(stock, stock + change) * Math.exp(factor) * localTradeAverage(stockChange);
-
-        return roundToDecimals(cost*tax, precission);
+        // Snap away double noise (~1e-15 relative) first, or a trade at a round price limit lands a cent off; only
+        // when the snap moves less than a hundredth of the smallest unit, so it can't add up to money.
+        BigDecimal money = BigDecimal.valueOf(mid * tax);
+        BigDecimal snapped = money.round(new MathContext(12, RoundingMode.HALF_EVEN));
+        if (snapped.subtract(money).abs().compareTo(BigDecimal.ONE.movePointLeft(precission + 2)) <= 0) money = snapped;
+        return money.setScale(precission, buy ? RoundingMode.CEILING : RoundingMode.FLOOR).doubleValue();
     }
 
-    public double integratePiecewise(double start, double end) {
-
-        double initialStock = start;
-        double finalStock = end;
-
-        if (start >= end) {
-            initialStock = end;
-            finalStock = start;
-        }
-
-        double totalIntegral = 0.0;
-
-        double y1 = initialValue * Math.exp(-0.0005* elasticity * upperStockThreshold);
-        double y2 = initialValue * Math.exp(-0.0005* elasticity * lowerStockThreshold);
-
-        double segment1_end = Math.min(finalStock, upperStockThreshold);
-        if (segment1_end > initialStock) {
-            double width = segment1_end - initialStock;
-            totalIntegral += y1 * width;
-        }
-
-        double segment2_start = Math.max(initialStock, upperStockThreshold);
-        double segment2_end = Math.min(finalStock, lowerStockThreshold);
-        if (segment2_end > segment2_start) {
-            totalIntegral += integrateAnalytically(segment2_start, segment2_end);
-        }
-
-        double segment3_start = Math.max(initialStock, lowerStockThreshold);
-        if (finalStock > segment3_start) {
-            double width = finalStock - segment3_start;
-            totalIntegral += y2 * width;
-        }
-
-        return totalIntegral;
-    }
-
-    public double integrateAnalytically(double x1, double x2) {
-
-        final double k = 0.0005 * elasticity;
-
-        double factor = initialValue / k;
-        double expTerm1 = Math.exp(-k * x1);
-        double expTerm2 = Math.exp(-k * x2);
-        return factor * (expTerm1 - expTerm2);
+    private PriceCurve curve() {
+        double ke = 0.0005 * elasticity;
+        return new PriceCurve(initialValue, ke, ke != 0 ? upperStockThreshold : Double.NEGATIVE_INFINITY,
+                ke != 0 ? lowerStockThreshold : Double.POSITIVE_INFINITY, lowLimit, topLimit, Config.getInstance().getMarketMaxSwing(),
+                localModel ? scarcityCap : 0, localModel ? scarcityWeight : 0, scarcityPivot, scarcityMaxFill,
+                localModel ? localDiscount : 0);
     }
 
     public float getBuyTaxMultiplier() { return taxBuy; }
@@ -459,12 +413,6 @@ public class Price {
     public Price setNoiseIntensity(float noiseIntensity) { this.noiseIntensity = noiseIntensity * Config.getInstance().getNoiseMultiplier(); return this; }
     public Price setSupport(double support) { this.support = support; return this; }
     public Price setResistance(double resistance) { this.resistance = resistance; return this; }
-
-    public static float roundToDecimals(double value, int decimals) {
-        BigDecimal bd = new BigDecimal(Double.toString(value));
-        bd = bd.setScale(decimals, RoundingMode.HALF_UP); // Rounds up if the digit is >= 5
-        return (float) bd.doubleValue();
-    }
 
     // --- Market model ---
 
@@ -618,38 +566,11 @@ public class Price {
         return Math.exp(weight * (pivot - fill));
     }
 
-    /** Mean scarcity multiplier while the stock moves from {@code from} to {@code to} (Simpson, 8 panels). */
-    public static double averageScarcity(double from, double to, int cap, double weight, double pivot, double maxFill) {
-        if (cap <= 0 || weight <= 0) return 1;
-        if (from == to) return scarcityMultiplier(from, cap, weight, pivot, maxFill);
-        int n = 8;
-        double h = (to - from) / n, sum = 0;
-        for (int i = 0; i <= n; i++) {
-            double w = i == 0 || i == n ? 1 : (i % 2 == 1 ? 4 : 2);
-            sum += w * scarcityMultiplier(from + i * h, cap, weight, pivot, maxFill);
-        }
-        return sum / (3.0 * n);
-    }
-
     private double physicalStock() { return item == null ? 0 : item.getPhysicalStock(); }
 
     private double localFactor() {
         if (!localModel) return 1;
         return scarcityMultiplier(physicalStock(), scarcityCap, scarcityWeight, scarcityPivot, scarcityMaxFill) * (1 - localDiscount);
-    }
-
-    /** The local factor averaged over a trade that moves the stock by {@code stockChange} (sells add stock). */
-    private double localTradeAverage(float stockChange) {
-        if (!localModel) return 1;
-        double from = physicalStock();
-        return averageScarcity(from, Math.max(0, from + stockChange), scarcityCap, scarcityWeight, scarcityPivot, scarcityMaxFill) * (1 - localDiscount);
-    }
-
-    /** Average / current local factor: {@code value} already carries the current one. */
-    private double localTradeRatio(float stockChange) {
-        if (!localModel) return 1;
-        double now = localFactor();
-        return now <= 0 ? 1 : localTradeAverage(stockChange) / now;
     }
 
 }
