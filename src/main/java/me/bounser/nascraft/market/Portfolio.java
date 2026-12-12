@@ -136,6 +136,7 @@ public final class Portfolio {
             return cost;
         });
         if (error[0] != null) return error[0];
+        if (paid == MariaDB.BUSY) return MariaDB.BUSY_MESSAGE;
         if (paid <= 0) return UNCERTAIN;
         positions(owner).put(next[0].key(), next[0]);
         return "Bought " + units + " shares of " + item.getName() + " for " + round(paid) + ".";
@@ -161,6 +162,7 @@ public final class Portfolio {
             return pay;
         });
         if (error[0] != null) return error[0];
+        if (got == MariaDB.BUSY) return MariaDB.BUSY_MESSAGE;
         if (got <= 0) return UNCERTAIN;
         if (next[0].shares() <= 0) positions(owner).remove(next[0].key());
         else positions(owner).put(next[0].key(), next[0]);

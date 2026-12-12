@@ -31,6 +31,7 @@ public class DatabaseExecutor {
     private final AtomicLong idCounter;
 
     private static final int MAX_RETRIES = 3;
+    public static final int LOCK_WAIT_SECONDS = 1;
     private static final int BASE_DELAY_MS = 50;
 
     public static DatabaseExecutor getInstance() {
@@ -65,8 +66,7 @@ public class DatabaseExecutor {
                 throw new IllegalArgumentException("Invalid database.mysql host, port or name");
             // The driver ships inside this jar: DriverManager, which only scans the server's own class path, cannot find it by URL.
             config.setDriverClassName("org.mariadb.jdbc.Driver");
-            config.setJdbcUrl("jdbc:mariadb://" + host + ":" + settings.getMysqlPort() + "/" + name
-                    + "?sslMode=" + (settings.getMysqlSsl() ? "verify-full" : "disable"));
+            config.setJdbcUrl(mariadbUrl(host, settings.getMysqlPort(), name, settings.getMysqlSsl()));
             config.setUsername(settings.getMysqlUser());
             config.setPassword(settings.getMysqlPassword());
             config.setMaximumPoolSize(Math.max(2, Math.min(32, settings.getMysqlPoolSize())));
@@ -79,6 +79,15 @@ public class DatabaseExecutor {
         config.setMaxLifetime(1800000);
 
         this.dataSource = new HikariDataSource(config);
+    }
+
+    /**
+     * Trades lock rows on the main thread, and other shards lock the same rows: every pooled connection waits at most
+     * LOCK_WAIT_SECONDS for a row lock (MariaDB's default is 50 s), after which the trade is refused (MariaDB.BUSY).
+     */
+    public static String mariadbUrl(String host, int port, String name, boolean ssl) {
+        return "jdbc:mariadb://" + host + ":" + port + "/" + name + "?sslMode=" + (ssl ? "verify-full" : "disable")
+                + "&sessionVariables=innodb_lock_wait_timeout=" + LOCK_WAIT_SECONDS;
     }
 
     public void execute(Runnable task) {

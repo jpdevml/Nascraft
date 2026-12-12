@@ -237,6 +237,8 @@ public class SellInvListener implements Listener {
         deposits.remove(player.getUniqueId());
 
         double total = 0;
+        List<Item> goods = new ArrayList<>();
+        List<ItemStack> stacks = new ArrayList<>();
 
         for (ItemStack stack : playerDeposits.values()) {
 
@@ -250,17 +252,30 @@ public class SellInvListener implements Listener {
                 continue;
             }
 
-            // Tracked original was removed from the GUI registry before this call.
-            double worth = item.sellEscrowed(stack, player.getUniqueId());
+            goods.add(item);
+            stacks.add(stack);
+        }
+
+        // Tracked originals were removed from the GUI registry before this call.
+        double[] worths = Item.sellEscrowed(goods, stacks, player.getUniqueId());
+        boolean busy = false;
+
+        for (int i = 0; i < stacks.size(); i++) {
+
+            ItemStack stack = stacks.get(i);
+            double worth = worths[i];
 
             if (worth < 0) {
                 if (worth != -2) InventoryManager.addItemsToInventory(player, stack, stack.getAmount());
                 else Nascraft.getInstance().getLogger().severe("Bazaar settlement uncertain for " + player.getUniqueId() + "; withheld escrow for reconciliation");
+                busy |= worth == me.bounser.nascraft.database.mysql.MariaDB.BUSY;
                 continue;
             }
 
             total += worth;
         }
+
+        if (busy) player.sendMessage(me.bounser.nascraft.database.mysql.MariaDB.BUSY_MESSAGE);
 
         for (int slot = firstContentSlot(); slot <= lastContentSlot(top.getSize()); slot++)
             top.setItem(slot, null);

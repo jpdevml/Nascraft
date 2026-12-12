@@ -95,47 +95,103 @@ public final class MariaDB extends SQLite {
         sql.setInt(7, item.getStock()); sql.setDouble(8, item.getCollectedTaxes());
     }
 
-    /** A trade step inside {@link #trade}'s transaction: returns a positive amount when it went through. */
+    /**
+     * What {@link #trade} returns when it could not lock the good in time (innodb_lock_wait_timeout, set short in
+     * DatabaseExecutor) or get a connection: nothing ran and nothing moved, so the player can simply retry.
+     */
+    public static final double BUSY = -3;
+
+    public static final String BUSY_MESSAGE = "The market is busy. Nothing was traded; try again in a moment.";
+
+    /** A trade step inside {@link #tradeAll}'s transaction: returns a positive amount when it went through. */
     @FunctionalInterface
     public interface TradeAction { double run(Connection db) throws Exception; }
 
-    /**
-     * Lock the authoritative good, calculate on its latest state, and commit the resulting state. The action's own
-     * writes on {@code db} commit with it, and roll back when it returns 0 or less.
-     */
+    /** {@link #tradeAll} with one step. */
     public double trade(Item item, TradeAction action) {
-        Item parent = item.getParent() == null ? item : item.getParent();
+        return tradeAll(List.of(item), List.of(action))[0];
+    }
+
+    /**
+     * Lock the authoritative goods, run each step on their latest state, and commit the resulting state in ONE
+     * transaction. A step's own writes on {@code db} are kept only when it returns a positive amount.
+     * <p>
+     * Results, one per step: the step's own result; {@link #BUSY} for every step when the goods could not be locked
+     * (nothing ran); and when the transaction fails after steps ran, -2 (outcome uncertain: money or items may have
+     * moved, trading stops network-wide) for the failing step and every step that had gone through, -1 for the
+     * steps that never ran.
+     */
+    public double[] tradeAll(List<Item> items, List<TradeAction> actions) {
+        double[] results = new double[actions.size()];
+        java.util.Arrays.fill(results, -1);
+        List<Item> parents = new ArrayList<>();
+        for (Item item : items) {
+            Item parent = item.getParent() == null ? item : item.getParent();
+            if (!parents.contains(parent)) parents.add(parent);
+        }
+        int step = -1;
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             db.setAutoCommit(false);
             try {
-                lockItem(db, parent);
-                double result = action.run(db);
-                if (result <= 0) { db.rollback(); return result; }
-                ItemProperties.saveItem(db, parent);
+                lockItems(db, parents);
+                java.util.Set<Item> changed = new java.util.LinkedHashSet<>();
+                for (step = 0; step < actions.size(); step++) {
+                    java.sql.Savepoint before = db.setSavepoint();
+                    results[step] = actions.get(step).run(db);
+                    Item item = items.get(step);
+                    if (results[step] > 0) changed.add(item.getParent() == null ? item : item.getParent());
+                    else db.rollback(before);
+                }
+                step = actions.size();
+                if (changed.isEmpty()) { db.rollback(); return results; }
+                ItemProperties.saveItems(db, new ArrayList<>(changed));
                 db.commit();
-                parent.markSharedWrite();
-                return result;
+                for (Item parent : changed) parent.markSharedWrite();
+                return results;
             } catch (Exception ex) {
                 db.rollback();
                 throw ex;
             }
         } catch (Exception ex) {
+            if (step < 0) {
+                // Nothing ran: no money or items moved. A lock wait timing out is contention, not a fault.
+                me.bounser.nascraft.Nascraft.getInstance().getLogger().warning("Market busy, trade refused: " + describe(parents) + ": " + ex);
+                java.util.Arrays.fill(results, BUSY);
+                return results;
+            }
+            for (int i = 0; i < results.length; i++)
+                if (i == step || (i < step && results[i] > 0)) results[i] = -2;
             // A failed commit following a Vault/inventory transfer has an unknown outcome.
             MarketManager.getInstance().stop();
-            me.bounser.nascraft.Nascraft.getInstance().getLogger().severe("Shared trade outcome uncertain for " + parent.getPort().getId() + "/" + parent.getIdentifier() + "; trading stopped. Reconcile inventory, Vault and DB: " + ex);
-            return -2;
+            me.bounser.nascraft.Nascraft.getInstance().getLogger().severe("Shared trade outcome uncertain for " + describe(parents) + "; trading stopped. Reconcile inventory, Vault and DB: " + ex);
+            return results;
         }
     }
 
-    private void lockItem(Connection db, Item item) throws SQLException {
-        try (PreparedStatement lock = db.prepareStatement("SELECT stock FROM port_items WHERE port_id=? AND identifier=? FOR UPDATE")) {
-            lock.setString(1, item.getPort().getId()); lock.setString(2, item.getIdentifier());
-            try (ResultSet rows = lock.executeQuery()) {
-                if (!rows.next()) throw new SQLException("Market item row missing");
+    private static String describe(List<Item> parents) {
+        StringBuilder text = new StringBuilder();
+        for (Item parent : parents) text.append(text.isEmpty() ? "" : ", ").append(parent.getPort().getId()).append('/').append(parent.getIdentifier());
+        return text.toString();
+    }
+
+    /** Lock the goods' rows, one query per market so the database takes them in primary-key order, then re-read them. */
+    private void lockItems(Connection db, List<Item> parents) throws SQLException {
+        java.util.Map<String, List<Item>> byMarket = new java.util.TreeMap<>();
+        for (Item parent : parents) byMarket.computeIfAbsent(parent.getPort().getId(), k -> new ArrayList<>()).add(parent);
+        for (var market : byMarket.entrySet()) {
+            String marks = String.join(",", java.util.Collections.nCopies(market.getValue().size(), "?"));
+            try (PreparedStatement lock = db.prepareStatement("SELECT identifier FROM port_items WHERE port_id=? AND identifier IN (" + marks + ") ORDER BY port_id, identifier FOR UPDATE")) {
+                lock.setString(1, market.getKey());
+                for (int i = 0; i < market.getValue().size(); i++) lock.setString(i + 2, market.getValue().get(i).getIdentifier());
+                int found = 0;
+                try (ResultSet rows = lock.executeQuery()) { while (rows.next()) found++; }
+                if (found != market.getValue().size()) throw new SQLException("Market item row missing");
             }
         }
-        ItemProperties.retrieveItem(db, item);
+        for (Item parent : parents) ItemProperties.retrieveItem(db, parent);
     }
+
+    private static final int LOCK_WAIT_TIMEOUT = 1205, DEADLOCK = 1213;
 
     /** Single winner per scheduled tick throughout the network (database clock). */
     public boolean due(String task, long periodSeconds) {
@@ -156,6 +212,8 @@ public final class MariaDB extends SQLite {
                 db.commit(); return run;
             } catch (SQLException ex) { db.rollback(); throw ex; }
         } catch (SQLException ex) {
+            // Another shard holds this task's row past the lock wait: it is the one running the tick.
+            if (ex.getErrorCode() == LOCK_WAIT_TIMEOUT || ex.getErrorCode() == DEADLOCK) return false;
             MarketManager.getInstance().stop();
             throw new IllegalStateException("Shared scheduler unavailable", ex);
         }
@@ -186,10 +244,12 @@ public final class MariaDB extends SQLite {
     public java.util.Map<Item, me.bounser.nascraft.market.unit.Price.News> marketTick(Port port, List<Item> goods) {
         java.util.Map<Item, me.bounser.nascraft.market.unit.Price.News> news = new java.util.LinkedHashMap<>();
         if (goods.isEmpty()) return news;
+        boolean locked = false;
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             db.setAutoCommit(false);
             try {
                 java.util.Map<String, ItemProperties.State> rows = ItemProperties.retrieveAll(db, port.getId(), true);
+                locked = true;
                 for (Item item : goods) {
                     ItemProperties.State row = rows.get(ItemProperties.key(port.getId(), item.getIdentifier()));
                     if (row == null) throw new SQLException("Market item row missing: " + item.getIdentifier());
@@ -203,6 +263,11 @@ public final class MariaDB extends SQLite {
                 return news;
             } catch (Exception ex) { db.rollback(); throw ex; }
         } catch (Exception ex) {
+            if (!locked) {
+                // Nothing changed yet: skip this tick (another shard or trade held the rows past the lock wait).
+                me.bounser.nascraft.Nascraft.getInstance().getLogger().warning("Market tick skipped for " + port.getId() + ": " + ex);
+                return java.util.Map.of();
+            }
             MarketManager.getInstance().stop();
             me.bounser.nascraft.Nascraft.getInstance().getLogger().severe("Market tick failed for " + port.getId() + "; trading stopped: " + ex);
             return java.util.Map.of();
@@ -232,11 +297,13 @@ public final class MariaDB extends SQLite {
         List<Item> goods = new ArrayList<>(port.getParentItems());
         goods.removeIf(Item::isPlayerOnly);
         goods.sort(java.util.Comparator.comparing(Item::getIdentifier));
+        boolean locked = false;
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             db.setAutoCommit(false);
             try {
                 // One locking read of the market's rows (primary-key order, like marketTick), one batched write.
                 java.util.Map<String, ItemProperties.State> rows = ItemProperties.retrieveAll(db, port.getId(), true);
+                locked = true;
                 List<Item> written = new ArrayList<>();
                 for (Item item : goods) {
                     ItemProperties.State row = rows.get(ItemProperties.key(port.getId(), item.getIdentifier()));
@@ -256,6 +323,11 @@ public final class MariaDB extends SQLite {
                 for (Item item : goods) item.markSharedWrite();
             } catch (Exception ex) { db.rollback(); throw ex; }
         } catch (Exception ex) {
+            if (!locked) {
+                // Nothing changed yet: skip this restock (the rows stayed locked past the lock wait).
+                me.bounser.nascraft.Nascraft.getInstance().getLogger().warning("Restock skipped for " + port.getId() + ": " + ex);
+                return;
+            }
             MarketManager.getInstance().stop();
             throw new IllegalStateException("Restock failed; trading stopped", ex);
         }

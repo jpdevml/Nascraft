@@ -205,10 +205,9 @@ public class Item {
         }
         if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB shared) {
             double result = shared.trade(this, db -> buyManaged(amount, uuid, feedback));
-            if (result == -2 && feedback) {
-                Player buyer = Bukkit.getPlayer(uuid);
-                if (buyer != null) buyer.sendMessage("Trade outcome uncertain. Trading stopped; contact an administrator before retrying.");
-            }
+            Player buyer = Bukkit.getPlayer(uuid);
+            if (feedback && buyer != null && result == -2) buyer.sendMessage("Trade outcome uncertain. Trading stopped; contact an administrator before retrying.");
+            if (feedback && buyer != null && result == me.bounser.nascraft.database.mysql.MariaDB.BUSY) buyer.sendMessage(me.bounser.nascraft.database.mysql.MariaDB.BUSY_MESSAGE);
             return Math.max(0, result);
         }
         return buyManaged(amount, uuid, feedback);
@@ -311,10 +310,34 @@ public class Item {
         return sellInternal(amount, uuid, feedback, false);
     }
 
-    /** Only the deposit GUI should call this, after taking ownership of a tracked ORIGINAL stack. */
-    public double sellEscrowed(ItemStack original, UUID uuid) {
-        if (original == null || !CoreGoods.matches(original, itemStack) || original.getAmount() <= 0) return -1;
-        return sellInternal(original.getAmount(), uuid, false, true);
+    /**
+     * Only the deposit GUI should call this, after taking ownership of the tracked ORIGINAL stacks: sells each
+     * {@code originals[i]} as {@code items[i]} and returns each result as {@link #sell} would (-2: keep the escrow).
+     * On a shared database the managed goods settle in ONE transaction, not one per stack.
+     */
+    public static double[] sellEscrowed(List<Item> items, List<ItemStack> originals, UUID uuid) {
+        double[] results = new double[items.size()];
+        boolean shared = DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB;
+        List<Integer> managed = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            ItemStack original = originals.get(i);
+            if (original == null || !CoreGoods.matches(original, item.itemStack) || original.getAmount() <= 0) results[i] = -1;
+            else if (shared && !item.playerOnly) managed.add(i);
+            else results[i] = item.sellInternal(original.getAmount(), uuid, false, true);
+        }
+        if (managed.isEmpty()) return results;
+        List<Item> goods = new ArrayList<>();
+        List<me.bounser.nascraft.database.mysql.MariaDB.TradeAction> steps = new ArrayList<>();
+        for (int i : managed) {
+            Item item = items.get(i);
+            int amount = originals.get(i).getAmount();
+            goods.add(item);
+            steps.add(db -> item.sellManaged(amount, uuid, false, true));
+        }
+        double[] settled = ((me.bounser.nascraft.database.mysql.MariaDB) DatabaseManager.get().getDatabase()).tradeAll(goods, steps);
+        for (int k = 0; k < managed.size(); k++) results[managed.get(k)] = settled[k];
+        return results;
     }
 
     private double sellInternal(int amount, UUID uuid, boolean feedback, boolean escrowed) {
@@ -332,8 +355,12 @@ public class Item {
             else if (feedback) seller.sendMessage("No matching buy orders or escrow failed.");
             return result;
         }
-        if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB shared)
-            return shared.trade(this, db -> sellManaged(amount, uuid, feedback, escrowed));
+        if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB shared) {
+            double result = shared.trade(this, db -> sellManaged(amount, uuid, feedback, escrowed));
+            Player seller = Bukkit.getPlayer(uuid);
+            if (feedback && seller != null && result == me.bounser.nascraft.database.mysql.MariaDB.BUSY) seller.sendMessage(me.bounser.nascraft.database.mysql.MariaDB.BUSY_MESSAGE);
+            return result;
+        }
         return sellManaged(amount, uuid, feedback, escrowed);
     }
 
