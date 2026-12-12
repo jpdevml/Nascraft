@@ -204,7 +204,7 @@ public class Item {
             return Math.max(0, result);
         }
         if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB shared) {
-            double result = shared.trade(this, () -> buyManaged(amount, uuid, feedback));
+            double result = shared.trade(this, db -> buyManaged(amount, uuid, feedback));
             if (result == -2 && feedback) {
                 Player buyer = Bukkit.getPlayer(uuid);
                 if (buyer != null) buyer.sendMessage("Trade outcome uncertain. Trading stopped; contact an administrator before retrying.");
@@ -333,7 +333,7 @@ public class Item {
             return result;
         }
         if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB shared)
-            return shared.trade(this, () -> sellManaged(amount, uuid, feedback, escrowed));
+            return shared.trade(this, db -> sellManaged(amount, uuid, feedback, escrowed));
         return sellManaged(amount, uuid, feedback, escrowed);
     }
 

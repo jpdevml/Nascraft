@@ -14,7 +14,6 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
 
 /** Shared MariaDB storage. SQLite's JDBC operations are reused, but never its schema or snapshot writes. */
 public final class MariaDB extends SQLite {
@@ -96,15 +95,23 @@ public final class MariaDB extends SQLite {
         sql.setInt(7, item.getStock()); sql.setDouble(8, item.getCollectedTaxes());
     }
 
-    /** Lock the authoritative good, calculate on its latest state, and commit the resulting state. */
-    public double trade(Item item, Callable<Double> action) {
+    /** A trade step inside {@link #trade}'s transaction: returns a positive amount when it went through. */
+    @FunctionalInterface
+    public interface TradeAction { double run(Connection db) throws Exception; }
+
+    /**
+     * Lock the authoritative good, calculate on its latest state, and commit the resulting state. The action's own
+     * writes on {@code db} commit with it, and roll back when it returns 0 or less.
+     */
+    public double trade(Item item, TradeAction action) {
         Item parent = item.getParent() == null ? item : item.getParent();
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             db.setAutoCommit(false);
             try {
                 lockItem(db, parent);
-                double result = action.call();
-                if (result > 0) ItemProperties.saveItem(db, parent);
+                double result = action.run(db);
+                if (result <= 0) { db.rollback(); return result; }
+                ItemProperties.saveItem(db, parent);
                 db.commit();
                 parent.markSharedWrite();
                 return result;
@@ -203,7 +210,7 @@ public final class MariaDB extends SQLite {
     }
 
     public void noise(Item item) {
-        trade(item, () -> {
+        trade(item, db -> {
             item.getPrice().applyNoise();
             return 1.0;
         });
@@ -212,7 +219,7 @@ public final class MariaDB extends SQLite {
     /** One market-model tick on the authoritative row; the headline (if any) is returned to the caller. */
     public me.bounser.nascraft.market.unit.Price.News marketTick(Item item) {
         me.bounser.nascraft.market.unit.Price.News[] news = new me.bounser.nascraft.market.unit.Price.News[1];
-        trade(item, () -> {
+        trade(item, db -> {
             news[0] = item.getPrice().marketTick();
             return 1.0;
         });

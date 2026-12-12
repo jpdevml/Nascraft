@@ -1,0 +1,196 @@
+package me.bounser.nascraft.market;
+
+import me.bounser.nascraft.config.Config;
+import me.bounser.nascraft.database.Database;
+import me.bounser.nascraft.database.DatabaseExecutor;
+import me.bounser.nascraft.database.DatabaseManager;
+import me.bounser.nascraft.database.mysql.MariaDB;
+import me.bounser.nascraft.managers.MoneyManager;
+import me.bounser.nascraft.market.unit.Item;
+import me.bounser.nascraft.market.unit.Price;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.Player;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
+import org.mockito.MockedStatic;
+
+import java.io.File;
+import java.sql.*;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * Share trades keep the position and the money together: the position is written in the trade's transaction before
+ * any money moves, so a failed write moves no money, a failed payment leaves the position as it was, and a stale
+ * cached position (another server traded since) is never sold. Runs on SQLite always, and on MariaDB when
+ * NASCRAFT_TEST_MARIADB_URL is set (as MariaDBIntegrationTest).
+ */
+@RunWith(Parameterized.class)
+public class PortfolioTransactionTest {
+
+    @Parameterized.Parameters(name = "{0}")
+    public static List<Object[]> databases() { return List.of(new Object[]{"sqlite"}, new Object[]{"mariadb"}); }
+
+    private final String kind;
+    public PortfolioTransactionTest(String kind) { this.kind = kind; }
+
+    private final List<MockedStatic<?>> statics = new java.util.ArrayList<>();
+    private String url, user, password;
+    private File sqliteFile;
+    private MoneyManager money;
+    private Player player;
+    private Item item;
+    private final String market = "test-" + UUID.randomUUID();
+
+    private Connection connect() throws SQLException { return DriverManager.getConnection(url, user, password); }
+
+    @Before public void setUp() throws Exception {
+        Database database;
+        if (kind.equals("mariadb")) {
+            url = System.getenv("NASCRAFT_TEST_MARIADB_URL");
+            assumeTrue("Set NASCRAFT_TEST_MARIADB_URL to run against MariaDB", url != null && !url.isBlank());
+            user = System.getenv().getOrDefault("NASCRAFT_TEST_MARIADB_USER", "root");
+            password = System.getenv().getOrDefault("NASCRAFT_TEST_MARIADB_PASSWORD", "");
+            try (Connection db = connect()) { MariaDB.initializeSchema(db); }
+            database = new MariaDB();
+        } else {
+            sqliteFile = File.createTempFile("portfolio", ".db");
+            url = "jdbc:sqlite:" + sqliteFile;
+            try (Connection db = connect(); Statement sql = db.createStatement()) {
+                sql.execute("CREATE TABLE portfolio (owner TEXT NOT NULL, market_id TEXT NOT NULL, identifier TEXT NOT NULL, shares INTEGER NOT NULL, cost DOUBLE NOT NULL, PRIMARY KEY(owner, market_id, identifier))");
+            }
+            database = mock(Database.class);
+        }
+        try (Connection db = connect(); PreparedStatement sql = db.prepareStatement(
+                kind.equals("mariadb") ? "INSERT INTO port_items(port_id,identifier,lastprice,lowest,highest,price_stock,stock,taxes) VALUES(?,?,10,10,10,0,100,0)"
+                        : "SELECT ?, ?")) {
+            sql.setString(1, market); sql.setString(2, "iron"); sql.execute();
+        }
+
+        DatabaseExecutor executor = mock(DatabaseExecutor.class);
+        when(executor.getConnection()).thenAnswer(inv -> connect());
+        DatabaseManager manager = mock(DatabaseManager.class);
+        when(manager.getDatabase()).thenReturn(database);
+        Config config = mock(Config.class);
+        when(config.getSharesEnabled()).thenReturn(true);
+        when(config.getSharesFee()).thenReturn(0.0);
+        when(config.getSharesMax()).thenReturn(1000L);
+        MarketManager markets = mock(MarketManager.class);
+        when(markets.getActive()).thenReturn(true);
+        money = mock(MoneyManager.class);
+        when(money.hasEnoughMoney(any(), anyDouble())).thenReturn(true);
+        when(money.withdraw(any(), any(), anyDouble())).thenReturn(true);
+        when(money.deposit(any(), any(), anyDouble())).thenReturn(true);
+
+        stub(DatabaseExecutor.class).when(DatabaseExecutor::getInstance).thenReturn(executor);
+        stub(DatabaseManager.class).when(DatabaseManager::get).thenReturn(manager);
+        stub(Config.class).when(Config::getInstance).thenReturn(config);
+        stub(MarketManager.class).when(MarketManager::getInstance).thenReturn(markets);
+        stub(MoneyManager.class).when(MoneyManager::getInstance).thenReturn(money);
+        me.bounser.nascraft.Nascraft plugin = mock(me.bounser.nascraft.Nascraft.class);
+        when(plugin.getLogger()).thenReturn(java.util.logging.Logger.getAnonymousLogger());
+        stub(me.bounser.nascraft.Nascraft.class).when(me.bounser.nascraft.Nascraft::getInstance).thenReturn(plugin);
+
+        Port port = mock(Port.class);
+        when(port.getId()).thenReturn(market);
+        Price price = mock(Price.class);
+        when(price.shareCost(anyLong(), anyBoolean())).thenAnswer(inv -> 10.0 * (long) inv.getArgument(0));
+        item = mock(Item.class);
+        when(item.isParent()).thenReturn(true);
+        when(item.getPort()).thenReturn(port);
+        when(item.getIdentifier()).thenReturn("iron");
+        when(item.getName()).thenReturn("Iron");
+        when(item.getPrice()).thenReturn(price);
+        player = mock(Player.class);
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        Portfolio.get().forget(player.getUniqueId());
+    }
+
+    private <T> MockedStatic<T> stub(Class<T> type) {
+        MockedStatic<T> mocked = mockStatic(type);
+        statics.add(mocked);
+        return mocked;
+    }
+
+    @After public void tearDown() throws Exception {
+        for (MockedStatic<?> s : statics) s.close();
+        if (kind.equals("mariadb") && url != null) try (Connection db = connect(); Statement sql = db.createStatement()) {
+            sql.execute("DROP TRIGGER IF EXISTS portfolio_fail_insert");
+            sql.execute("DROP TRIGGER IF EXISTS portfolio_fail_delete");
+            sql.execute("DELETE FROM portfolio WHERE market_id='" + market + "'");
+            sql.execute("DELETE FROM port_items WHERE port_id='" + market + "'");
+        }
+        if (sqliteFile != null) sqliteFile.delete();
+    }
+
+    private long storedShares() throws SQLException {
+        try (Connection db = connect(); PreparedStatement sql = db.prepareStatement("SELECT shares FROM portfolio WHERE owner=? AND market_id=? AND identifier='iron'")) {
+            sql.setString(1, player.getUniqueId().toString()); sql.setString(2, market);
+            try (ResultSet row = sql.executeQuery()) { return row.next() ? row.getLong(1) : 0; }
+        }
+    }
+
+    private void failPortfolioWrites() throws SQLException {
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            if (kind.equals("mariadb")) {
+                sql.execute("CREATE TRIGGER portfolio_fail_insert BEFORE INSERT ON portfolio FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='write failed'");
+                sql.execute("CREATE TRIGGER portfolio_fail_delete BEFORE DELETE ON portfolio FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='write failed'");
+            } else {
+                sql.execute("CREATE TRIGGER portfolio_fail_insert BEFORE INSERT ON portfolio BEGIN SELECT RAISE(ABORT, 'write failed'); END");
+                sql.execute("CREATE TRIGGER portfolio_fail_delete BEFORE DELETE ON portfolio BEGIN SELECT RAISE(ABORT, 'write failed'); END");
+            }
+        }
+    }
+
+    @Test public void buyAndSellStoreThePositionWithTheMoney() throws Exception {
+        assertEquals("Bought 5 shares of Iron for 50.0.", Portfolio.get().buy(player, item, 5));
+        assertEquals(5, storedShares());
+        verify(money).withdraw(any(OfflinePlayer.class), any(), eq(50.0));
+        assertTrue(Portfolio.get().sell(player, item, 2).startsWith("Sold 2 shares of Iron for 20.0"));
+        assertEquals(3, storedShares());
+        verify(money).deposit(any(OfflinePlayer.class), any(), eq(20.0));
+    }
+
+    @Test public void failedPaymentLeavesNoPosition() throws Exception {
+        when(money.withdraw(any(), any(), anyDouble())).thenReturn(false);
+        assertEquals("Payment failed.", Portfolio.get().buy(player, item, 5));
+        assertEquals(0, storedShares());
+        assertEquals(0, Portfolio.get().shares(player.getUniqueId(), item));
+    }
+
+    @Test public void failedPayoutKeepsTheShares() throws Exception {
+        Portfolio.get().buy(player, item, 5);
+        when(money.deposit(any(), any(), anyDouble())).thenReturn(false);
+        assertEquals("Payout failed.", Portfolio.get().sell(player, item, 5));
+        assertEquals(5, storedShares());
+        assertEquals(5, Portfolio.get().shares(player.getUniqueId(), item));
+    }
+
+    @Test public void failedPositionWriteMovesNoMoney() throws Exception {
+        Portfolio.get().buy(player, item, 5);
+        failPortfolioWrites();
+        assertFalse(Portfolio.get().sell(player, item, 5).startsWith("Sold"));
+        assertFalse(Portfolio.get().buy(player, item, 1).startsWith("Bought"));
+        verify(money, never()).deposit(any(), any(), anyDouble());
+        verify(money, times(1)).withdraw(any(), any(), anyDouble()); // only the first buy
+        assertEquals(5, storedShares());
+    }
+
+    @Test public void staleCachedPositionIsNeverSold() throws Exception {
+        Portfolio.get().buy(player, item, 5);
+        assertEquals(5, Portfolio.get().shares(player.getUniqueId(), item)); // this server's cache
+        try (Connection db = connect(); PreparedStatement sql = db.prepareStatement("DELETE FROM portfolio WHERE owner=?")) {
+            sql.setString(1, player.getUniqueId().toString()); sql.executeUpdate(); // sold on another server
+        }
+        assertEquals("You don't hold shares of Iron.", Portfolio.get().sell(player, item, 5));
+        verify(money, never()).deposit(any(), any(), anyDouble());
+    }
+}
