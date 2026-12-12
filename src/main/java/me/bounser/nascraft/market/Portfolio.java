@@ -91,7 +91,16 @@ public final class Portfolio {
         return p == null ? 0 : p.shares();
     }
 
+    /**
+     * Shares trade only in goods without elasticity. A share moves the factor but not the stock, while a goods trade
+     * moves both, so with a stock term in the price a loop of goods and share trades ends where it started with
+     * more money than it began with.
+     */
     public static boolean tradable(Item item) {
+        return listed(item) && item.getPrice().getElasticity() == 0;
+    }
+
+    private static boolean listed(Item item) {
         // Not on town markets: they can disappear (town deleted / tier 0), which would strand the shares.
         return item != null && item.isParent() && !item.isPlayerOnly() && !item.isSellOnly() && !item.getPort().isTownMarket()
                 && Config.getInstance().getSharesEnabled();
@@ -104,8 +113,16 @@ public final class Portfolio {
         return round(buy ? mid * (1 + fee) : mid * (1 - fee));
     }
 
-    /** Value of a position at the current sell quote. */
-    public static double value(Item item, long units) { return units <= 0 ? 0 : quote(item, units, false); }
+    /**
+     * What selling {@code units} of the position pays. Shares left in a good that gained elasticity are refunded at
+     * their cost: any market price could be pushed up by goods trades around the sale.
+     */
+    private static double payout(Item item, Position p, long units) {
+        return tradable(item) ? quote(item, units, false) : round(p.cost() * units / p.shares());
+    }
+
+    /** What the position pays if sold now. */
+    public static double value(Item item, Position p) { return p == null || p.shares() <= 0 ? 0 : payout(item, p, p.shares()); }
 
     public static double round(double money) { return Math.round(money * 100.0) / 100.0; }
 
@@ -143,22 +160,23 @@ public final class Portfolio {
     }
 
     public String sell(Player player, Item item, long units) {
-        if (!tradable(item)) return "Shares can't be traded in that good.";
+        if (!listed(item)) return "Shares can't be traded in that good.";
         if (!MarketManager.getInstance().getActive()) return "The exchange is closed.";
         UUID owner = player.getUniqueId();
+        boolean refund = !tradable(item);
         Position[] before = {null}, next = {null};
         String[] error = {null};
         double got = run(owner, item, db -> {
             Position old = read(db, owner, item);
             if (units <= 0 || old == null) { error[0] = "You don't hold shares of " + item.getName() + "."; return -1; }
             long sold = Math.min(units, old.shares());
-            double pay = quote(item, sold, false);
+            double pay = payout(item, old, sold);
             if (pay <= 0) { error[0] = "Those shares are worth nothing right now."; return -1; }
             before[0] = old;
             next[0] = new Position(old.market(), old.identifier(), old.shares() - sold, old.cost() * (old.shares() - sold) / (double) old.shares());
             write(db, owner, next[0]);
             if (!MoneyManager.getInstance().deposit(player, item.getCurrency(), pay)) { error[0] = "Payout failed."; return -1; }
-            item.getPrice().impact(-sold);
+            if (!refund) item.getPrice().impact(-sold);
             return pay;
         });
         if (error[0] != null) return error[0];

@@ -164,7 +164,7 @@ public class MarketCommand extends Command {
                 for (Portfolio.Position p : list) {
                     Port m = MarketManager.getInstance().getPort(p.market());
                     Item item = m == null ? null : m.getItem(p.identifier());
-                    double value = item == null ? 0 : Portfolio.value(item, p.shares());
+                    double value = item == null ? 0 : Portfolio.value(item, p);
                     player.sendMessage(p.shares() + "x " + (item == null ? p.identifier() : item.getName()) + " @ " + p.market()
                             + ": worth " + Portfolio.round(value) + " (" + (value >= p.cost() ? "+" : "") + Portfolio.round(value - p.cost()) + ")");
                 }

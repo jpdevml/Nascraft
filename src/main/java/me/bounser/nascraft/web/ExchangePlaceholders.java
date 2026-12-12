@@ -157,7 +157,7 @@ public final class ExchangePlaceholders extends PlaceholderExpansion {
         double total = 0;
         for (Portfolio.Position p : Portfolio.get().list(player.getUniqueId())) {
             Item item = item(p.market(), p.identifier());
-            if (item != null) total += Portfolio.value(item, p.shares());
+            if (item != null) total += Portfolio.value(item, p);
         }
         return total;
     }
@@ -205,7 +205,7 @@ public final class ExchangePlaceholders extends PlaceholderExpansion {
                 return units <= 0 ? "-" : money(Portfolio.quote(item, units, false));
             }
             case "sh": return String.format(Locale.ROOT, "%,d", shares(player, item));
-            case "shv": return money(Portfolio.value(item, shares(player, item)));
+            case "shv": return money(Portfolio.value(item, player == null ? null : Portfolio.get().position(player.getUniqueId(), item)));
             case "shc": {
                 Portfolio.Position p = player == null ? null : Portfolio.get().position(player.getUniqueId(), item);
                 return p == null || p.shares() == 0 ? "-" : money(p.cost() / p.shares());
@@ -266,7 +266,7 @@ public final class ExchangePlaceholders extends PlaceholderExpansion {
     private static double pl(Player player, Item item) {
         if (player == null) return 0;
         Portfolio.Position p = Portfolio.get().position(player.getUniqueId(), item);
-        return p == null ? 0 : Portfolio.value(item, p.shares()) - p.cost();
+        return p == null ? 0 : Portfolio.value(item, p) - p.cost();
     }
 
     private String position(Player player, String rest) {
@@ -277,7 +277,7 @@ public final class ExchangePlaceholders extends PlaceholderExpansion {
         if (index < 0 || index >= list.size()) return field.equals("state") ? "empty" : "";
         Portfolio.Position p = list.get(index);
         Item item = item(p.market(), p.identifier());
-        double value = item == null ? 0 : Portfolio.value(item, p.shares());
+        double value = item == null ? 0 : Portfolio.value(item, p);
         return switch (field) {
             case "state" -> "held";
             case "name" -> item == null ? p.identifier() : item.getName();

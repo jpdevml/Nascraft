@@ -48,6 +48,7 @@ public class PortfolioTransactionTest {
     private MoneyManager money;
     private Player player;
     private Item item;
+    private Price price;
     private final String market = "test-" + UUID.randomUUID();
 
     private Connection connect() throws SQLException { return DriverManager.getConnection(url, user, password); }
@@ -101,7 +102,7 @@ public class PortfolioTransactionTest {
 
         Port port = mock(Port.class);
         when(port.getId()).thenReturn(market);
-        Price price = mock(Price.class);
+        price = mock(Price.class);
         when(price.shareCost(anyLong(), anyBoolean())).thenAnswer(inv -> 10.0 * (long) inv.getArgument(0));
         item = mock(Item.class);
         when(item.isParent()).thenReturn(true);
@@ -182,6 +183,17 @@ public class PortfolioTransactionTest {
         verify(money, never()).deposit(any(), any(), anyDouble());
         verify(money, times(1)).withdraw(any(), any(), anyDouble()); // only the first buy
         assertEquals(5, storedShares());
+    }
+
+    @Test public void sharesInAGoodThatGainedElasticityAreRefundedAtCost() throws Exception {
+        Portfolio.get().buy(player, item, 5);
+        when(price.getElasticity()).thenReturn(1f);
+        when(price.shareCost(anyLong(), anyBoolean())).thenAnswer(inv -> 30.0 * (long) inv.getArgument(0)); // pumped
+        assertEquals("Shares can't be traded in that good.", Portfolio.get().buy(player, item, 1));
+        assertTrue(Portfolio.get().sell(player, item, 2).startsWith("Sold 2 shares of Iron for 20.0"));
+        verify(money).deposit(any(OfflinePlayer.class), any(), eq(20.0));
+        verify(price, never()).impact(-2);
+        assertEquals(3, storedShares());
     }
 
     @Test public void staleCachedPositionIsNeverSold() throws Exception {

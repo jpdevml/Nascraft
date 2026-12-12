@@ -3,6 +3,8 @@ package me.bounser.nascraft.market.unit;
 import me.bounser.nascraft.config.Config;
 import me.bounser.nascraft.managers.currencies.Currency;
 import me.bounser.nascraft.market.GoodSettings;
+import me.bounser.nascraft.market.Port;
+import me.bounser.nascraft.market.Portfolio;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -34,12 +36,16 @@ public class ManagedTradeConservationTest {
     // The one market alive at a time: its physical stock and settings, read by the stubs below.
     private int physical;
     private double topLimit;
+    private Price current;
+    private boolean townMarket;
 
     @Before public void setUp() {
         Config config = mock(Config.class);
         when(config.getNoiseMultiplier()).thenReturn(1f);
         when(config.getElasticityMultiplier()).thenReturn(1f);
         when(config.getMarketMaxSwing()).thenReturn(0.9);
+        when(config.getSharesEnabled()).thenReturn(true);
+        when(config.getSharesFee()).thenReturn(0.015);
         configStatic = mockStatic(Config.class);
         configStatic.when(Config::getInstance).thenReturn(config);
         Currency currency = mock(Currency.class);
@@ -49,6 +55,11 @@ public class ManagedTradeConservationTest {
         item = mock(Item.class);
         when(item.getCurrency()).thenReturn(currency);
         when(item.getPhysicalStock()).thenAnswer(inv -> physical);
+        when(item.isParent()).thenReturn(true);
+        when(item.getPrice()).thenAnswer(inv -> current);
+        Port port = mock(Port.class);
+        when(port.isTownMarket()).thenAnswer(inv -> townMarket);
+        when(item.getPort()).thenReturn(port);
     }
 
     @After public void tearDown() { configStatic.close(); }
@@ -74,7 +85,25 @@ public class ManagedTradeConservationTest {
             price = new Price(item, settings);
             if (c.local()) price.setLocalModel(0.6, 0.5, 2, 1024, 0.1);
             price.setMarketStateAndStock(c.factor(), 0, 0, 0, 0);
+            current = price;
+            townMarket = c.local();
         }
+
+        /** Portfolio.buy: quote, then impact(units). Shares move only the factor. */
+        double buyShares(int units) {
+            double cost = Portfolio.quote(item, units, true);
+            price.impact(units);
+            return cost;
+        }
+
+        /** Portfolio.sell: quote, then impact(-units). */
+        double sellShares(int units) {
+            double pay = Portfolio.quote(item, units, false);
+            price.impact(-units);
+            return pay;
+        }
+
+        boolean at(double factor, float stock) { return Math.abs(price.getFactor() - factor) < 1e-9 && price.getStock() == stock; }
 
         /** Item.sellManaged: quote, changeStock, addStock(floor(units)), impact(-units). */
         double sell(int units) {
@@ -132,6 +161,46 @@ public class ManagedTradeConservationTest {
             }
         }
         assertTrue(failures.size() + " money-creating cycles, e.g.\n" + String.join("\n", failures.subList(0, Math.min(10, failures.size()))),
+                failures.isEmpty());
+    }
+
+    /**
+     * Goods and shares move the same market, so a loop mixing them must not pay either: each loop below holds the
+     * same goods and shares at the end as at the start. Checked wherever Portfolio.tradable lets shares trade, and
+     * only when the loop put the market back where it started (a clamp engaging leaves it elsewhere).
+     */
+    @Test public void loopsOfGoodsAndSharesNeverCreateMoney() {
+        List<String> failures = new ArrayList<>();
+        int checked = 0;
+        for (Case c : cases()) {
+            new Market(c);
+            if (!Portfolio.tradable(item)) continue;
+            for (int goods : new int[]{1, 64, 200, 1000, 10_000})
+                for (int shares : new int[]{1, 64, 500, 2000}) {
+                    long[] loops = new long[4];
+                    boolean[] closed = new boolean[4];
+                    Market m = new Market(c);
+                    double factor = m.price.getFactor();
+                    loops[0] = cents(m.sell(goods)) - cents(m.buyShares(shares)) - cents(m.buy(goods)) + cents(m.sellShares(shares));
+                    closed[0] = m.at(factor, 0);
+                    m = new Market(c);
+                    loops[1] = -cents(m.buyShares(shares)) + cents(m.sell(goods)) + cents(m.sellShares(shares)) - cents(m.buy(goods));
+                    closed[1] = m.at(factor, 0);
+                    m = new Market(c);
+                    loops[2] = -cents(m.buyShares(shares)) - cents(m.buy(goods)) + cents(m.sellShares(shares)) + cents(m.sell(goods));
+                    closed[2] = m.at(factor, 0);
+                    m = new Market(c);
+                    loops[3] = -cents(m.buy(goods)) - cents(m.buyShares(shares)) + cents(m.sell(goods)) + cents(m.sellShares(shares));
+                    closed[3] = m.at(factor, 0);
+                    for (int i = 0; i < loops.length; i++) {
+                        if (!closed[i]) continue;
+                        checked++;
+                        if (loops[i] > 0) failures.add("loop " + i + " with " + goods + " goods and " + shares + " shares gains " + loops[i] + " cents | " + c);
+                    }
+                }
+        }
+        assertTrue("too few closed loops checked: " + checked, checked > 10_000);
+        assertTrue(failures.size() + " money-creating goods/share loops, e.g.\n" + String.join("\n", failures.subList(0, Math.min(10, failures.size()))),
                 failures.isEmpty());
     }
 
