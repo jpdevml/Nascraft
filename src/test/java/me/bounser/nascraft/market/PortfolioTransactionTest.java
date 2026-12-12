@@ -49,6 +49,7 @@ public class PortfolioTransactionTest {
     private Player player;
     private Item item;
     private Price price;
+    private MarketManager markets;
     private final String market = "test-" + UUID.randomUUID();
 
     private Connection connect() throws SQLException { return DriverManager.getConnection(url, user, password); }
@@ -84,7 +85,7 @@ public class PortfolioTransactionTest {
         when(config.getSharesEnabled()).thenReturn(true);
         when(config.getSharesFee()).thenReturn(0.0);
         when(config.getSharesMax()).thenReturn(1000L);
-        MarketManager markets = mock(MarketManager.class);
+        markets = mock(MarketManager.class);
         when(markets.getActive()).thenReturn(true);
         money = mock(MoneyManager.class);
         when(money.hasEnoughMoney(any(), anyDouble())).thenReturn(true);
@@ -167,12 +168,15 @@ public class PortfolioTransactionTest {
         assertEquals(0, Portfolio.get().shares(player.getUniqueId(), item));
     }
 
-    @Test public void failedPayoutKeepsTheShares() throws Exception {
+    /** Vault may have paid despite reporting failure: the shares stay sold and trading stops, as for goods. */
+    @Test public void failedPayoutIsQuarantined() throws Exception {
         Portfolio.get().buy(player, item, 5);
         when(money.deposit(any(), any(), anyDouble())).thenReturn(false);
-        assertEquals("Payout failed.", Portfolio.get().sell(player, item, 5));
-        assertEquals(5, storedShares());
-        assertEquals(5, Portfolio.get().shares(player.getUniqueId(), item));
+        assertEquals("Payout uncertain; contact an administrator before retrying.", Portfolio.get().sell(player, item, 5));
+        assertEquals(0, storedShares());
+        assertEquals(0, Portfolio.get().shares(player.getUniqueId(), item));
+        verify(price, never()).impact(-5);
+        verify(markets, times(kind.equals("mariadb") ? 1 : 0)).stop();
     }
 
     @Test public void failedPositionWriteMovesNoMoney() throws Exception {

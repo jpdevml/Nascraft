@@ -166,6 +166,7 @@ public final class Portfolio {
         boolean refund = !tradable(item);
         Position[] before = {null}, next = {null};
         String[] error = {null};
+        boolean[] payoutUncertain = {false};
         double got = run(owner, item, db -> {
             Position old = read(db, owner, item);
             if (units <= 0 || old == null) { error[0] = "You don't hold shares of " + item.getName() + "."; return -1; }
@@ -175,13 +176,22 @@ public final class Portfolio {
             before[0] = old;
             next[0] = new Position(old.market(), old.identifier(), old.shares() - sold, old.cost() * (old.shares() - sold) / (double) old.shares());
             write(db, owner, next[0]);
-            if (!MoneyManager.getInstance().deposit(player, item.getCurrency(), pay)) { error[0] = "Payout failed."; return -1; }
+            // Vault's failure response can't prove nothing was paid: keep the shares sold (commit) and quarantine,
+            // as Item.sellManaged does, rather than hand back shares that may already be paid for.
+            if (!MoneyManager.getInstance().deposit(player, item.getCurrency(), pay)) { payoutUncertain[0] = true; return pay; }
             if (!refund) item.getPrice().impact(-sold);
             return pay;
         });
         if (error[0] != null) return error[0];
         if (got == MariaDB.BUSY) return MariaDB.BUSY_MESSAGE;
         if (got <= 0) return UNCERTAIN;
+        if (payoutUncertain[0]) {
+            forget(owner);
+            Nascraft.getInstance().getLogger().severe("Share sale payout uncertain for " + owner + ": " + (before[0].shares() - next[0].shares())
+                    + " shares of " + item.getIdentifier() + " at " + item.getPort().getId() + " for " + got + ". Reconcile before refunding.");
+            if (DatabaseManager.get().getDatabase() instanceof MariaDB) MarketManager.getInstance().stop();
+            return "Payout uncertain; contact an administrator before retrying.";
+        }
         if (next[0].shares() <= 0) positions(owner).remove(next[0].key());
         else positions(owner).put(next[0].key(), next[0]);
         long sold = before[0].shares() - next[0].shares();
