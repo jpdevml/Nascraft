@@ -7,6 +7,7 @@ import me.bounser.nascraft.database.DatabaseManager;
 import me.bounser.nascraft.database.mysql.MariaDB;
 import me.bounser.nascraft.managers.MoneyManager;
 import me.bounser.nascraft.market.unit.Item;
+import me.bounser.nascraft.market.unit.Price;
 import org.bukkit.entity.Player;
 
 import java.sql.Connection;
@@ -106,11 +107,14 @@ public final class Portfolio {
                 && Config.getInstance().getSharesEnabled();
     }
 
-    /** What {@code units} shares cost right now (buy) or pay (sell), fee included. */
+    /**
+     * What {@code units} shares cost right now (buy) or pay (sell), fee included. Rounded against the player as goods
+     * are (Price.againstPlayer): to nearest, selling one share at a time after a bulk buy would round its way to a profit.
+     */
     public static double quote(Item item, long units, boolean buy) {
         double fee = Config.getInstance().getSharesFee();
         double mid = item.getPrice().shareCost(units, buy);
-        return round(buy ? mid * (1 + fee) : mid * (1 - fee));
+        return Price.againstPlayer(buy ? mid * (1 + fee) : mid * (1 - fee), item.getCurrency().getDecimalPrecission(), buy);
     }
 
     /**

@@ -111,6 +111,9 @@ public class PortfolioTransactionTest {
         when(item.getIdentifier()).thenReturn("iron");
         when(item.getName()).thenReturn("Iron");
         when(item.getPrice()).thenReturn(price);
+        me.bounser.nascraft.managers.currencies.Currency currency = mock(me.bounser.nascraft.managers.currencies.Currency.class);
+        when(currency.getDecimalPrecission()).thenReturn(2);
+        when(item.getCurrency()).thenReturn(currency);
         player = mock(Player.class);
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());
         Portfolio.get().forget(player.getUniqueId());

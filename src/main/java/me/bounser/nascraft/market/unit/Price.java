@@ -381,12 +381,20 @@ public class Price {
         double mid = curve().integral(stock, buy ? -1 : 1, factor, buy ? impactPerUnit() : -impactPerUnit(),
                 physicalStock(), physicalMoved / units, units);
 
+        return againstPlayer(mid * tax, precission, buy);
+    }
+
+    /**
+     * {@code amount} at {@code precision} decimals, rounded against the player: up when they pay (buy), down when
+     * they are paid. Every trade's money goes through this, so no split of a trade can round its way to a profit.
+     */
+    public static double againstPlayer(double amount, int precision, boolean buy) {
         // Snap away double noise (~1e-15 relative) first, or a trade at a round price limit lands a cent off; only
         // when the snap moves less than a hundredth of the smallest unit, so it can't add up to money.
-        BigDecimal money = BigDecimal.valueOf(mid * tax);
+        BigDecimal money = BigDecimal.valueOf(amount);
         BigDecimal snapped = money.round(new MathContext(12, RoundingMode.HALF_EVEN));
-        if (snapped.subtract(money).abs().compareTo(BigDecimal.ONE.movePointLeft(precission + 2)) <= 0) money = snapped;
-        return money.setScale(precission, buy ? RoundingMode.CEILING : RoundingMode.FLOOR).doubleValue();
+        if (snapped.subtract(money).abs().compareTo(BigDecimal.ONE.movePointLeft(precision + 2)) <= 0) money = snapped;
+        return money.setScale(precision, buy ? RoundingMode.CEILING : RoundingMode.FLOOR).doubleValue();
     }
 
     private PriceCurve curve() {
@@ -481,12 +489,18 @@ public class Price {
         updateValue();
     }
 
-    /** Mid price of {@code units} shares walked along the impact curve (before fees). */
+    /**
+     * Mid price of {@code units} shares walked along the impact curve (before fees). Priced off the model's price in
+     * full precision, not the float {@link #value}: its rounding (2^-24 relative) differs between the price a buy
+     * leaves and the one it started at, which on a large position is worth more than a cent each round trip.
+     */
     public double shareCost(long units, boolean buy) {
         double k = impactPerUnit();
         if (units <= 0) return 0;
-        if (k == 0) return value * units;
-        return buy ? value * (Math.exp(k * units) - 1) / k : value * (1 - Math.exp(-k * units)) / k;
+        double spot = Math.max(lowLimit, Math.min(topLimit,
+                initialValue * Math.exp(-0.0005 * elasticity * stock) * Math.exp(factor) * localFactor()));
+        if (k == 0) return spot * units;
+        return buy ? spot * (Math.exp(k * units) - 1) / k : spot * (1 - Math.exp(-k * units)) / k;
     }
 
     public double getFactor() { return factor; }
