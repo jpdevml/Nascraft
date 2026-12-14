@@ -32,6 +32,7 @@ public class DatabaseExecutor {
 
     private static final int MAX_RETRIES = 3;
     public static final int LOCK_WAIT_SECONDS = 1;
+    public static final int SOCKET_TIMEOUT_MS = 10_000;
     private static final int BASE_DELAY_MS = 50;
 
     public static DatabaseExecutor getInstance() {
@@ -83,11 +84,15 @@ public class DatabaseExecutor {
 
     /**
      * Trades lock rows on the main thread, and other shards lock the same rows: every pooled connection waits at most
-     * LOCK_WAIT_SECONDS for a row lock (MariaDB's default is 50 s), after which the trade is refused (MariaDB.BUSY).
+     * LOCK_WAIT_SECONDS for a row lock (innodb_lock_wait_timeout, MariaDB's default is 50 s) or a table/metadata lock
+     * (lock_wait_timeout: LOCK TABLES, a backup's FLUSH TABLES WITH READ LOCK, DDL; default a day), after which the
+     * trade is refused (MariaDB.BUSY). A statement that gets no answer at all (hung server or network) gives up after
+     * SOCKET_TIMEOUT_MS (Connector/J socketTimeout, in ms; default none).
      */
     public static String mariadbUrl(String host, int port, String name, boolean ssl) {
         return "jdbc:mariadb://" + host + ":" + port + "/" + name + "?sslMode=" + (ssl ? "verify-full" : "disable")
-                + "&sessionVariables=innodb_lock_wait_timeout=" + LOCK_WAIT_SECONDS;
+                + "&sessionVariables=innodb_lock_wait_timeout=" + LOCK_WAIT_SECONDS + ",lock_wait_timeout=" + LOCK_WAIT_SECONDS
+                + "&socketTimeout=" + SOCKET_TIMEOUT_MS;
     }
 
     public void execute(Runnable task) {

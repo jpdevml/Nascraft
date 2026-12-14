@@ -131,6 +131,50 @@ public class MariaDBTradeLockTest {
         assertEquals("the good trades again once the lock is gone", 5, maria.trade(good("gold"), db -> 5), 0);
     }
 
+    @Test public void poolConnectionsWaitOneSecondForATableOrMetadataLock() throws Exception {
+        try (Connection db = connect(); Statement sql = db.createStatement(); ResultSet row = sql.executeQuery("SELECT @@SESSION.lock_wait_timeout")) {
+            assertTrue(row.next());
+            assertEquals(DatabaseExecutor.LOCK_WAIT_SECONDS, row.getInt(1));
+        }
+    }
+
+    /** A table lock (LOCK TABLES, a backup's FLUSH TABLES WITH READ LOCK, DDL) costs the same bounded wait as a row lock. */
+    @Test public void tableLockRefusesTheTradeWithinTheBound() throws Exception {
+        try (Connection otherShard = connect(); Statement hold = otherShard.createStatement()) {
+            hold.execute("LOCK TABLES port_items WRITE");
+            // Without a bound the trade would wait for the whole hold: release after 6 s so a failing test ends.
+            Thread release = new Thread(() -> { try { Thread.sleep(6000); otherShard.close(); } catch (Exception ignored) { } });
+            release.setDaemon(true);
+            release.start();
+            boolean[] ran = {false};
+            long start = System.nanoTime();
+            double result = maria.trade(good("gold"), db -> { ran[0] = true; return 1; });
+            long waitedMs = (System.nanoTime() - start) / 1_000_000;
+            System.out.println("Table locked by another connection: trade returned " + result + " after " + waitedMs + " ms");
+            assertEquals(MariaDB.BUSY, result, 0);
+            assertFalse("the trade step never ran", ran[0]);
+            verify(markets, never()).stop();
+            assertTrue("waited " + waitedMs + " ms", waitedMs >= 900 && waitedMs < 3000);
+            if (!otherShard.isClosed()) hold.execute("UNLOCK TABLES");
+        }
+        assertEquals("the good trades again once the lock is gone", 5, maria.trade(good("gold"), db -> 5), 0);
+    }
+
+    /** A statement that never answers (hung server or network) gives up after the socket timeout. */
+    @Test public void hungStatementGivesUpAfterTheSocketTimeout() throws Exception {
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            long start = System.nanoTime();
+            try {
+                sql.executeQuery("SELECT SLEEP(" + (DatabaseExecutor.SOCKET_TIMEOUT_MS / 1000 + 20) + ")").close();
+                fail("the statement should have timed out");
+            } catch (SQLException expected) {
+                long waitedMs = (System.nanoTime() - start) / 1_000_000;
+                System.out.println("Hung statement abandoned after " + waitedMs + " ms: " + expected.getMessage());
+                assertTrue("waited " + waitedMs + " ms", waitedMs >= DatabaseExecutor.SOCKET_TIMEOUT_MS - 100 && waitedMs < DatabaseExecutor.SOCKET_TIMEOUT_MS + 3000);
+            }
+        }
+    }
+
     @Test public void stepsSettleInOneTransaction() throws Exception {
         Item iron = good("iron"), gold = good("gold");
         double[] results = maria.tradeAll(List.of(iron, gold, iron), List.of(step("a", 5), step("b", -1), step("c", 7)));
