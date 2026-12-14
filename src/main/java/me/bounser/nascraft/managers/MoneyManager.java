@@ -41,6 +41,18 @@ public class MoneyManager {
         return economy.getBalance(player) >= quantity;
     }
 
+    /**
+     * The balance, or NaN when the economy can't say. NaN never equals anything, so comparing two readings proves the
+     * balance unchanged only when both were read.
+     */
+    public double balanceOrNaN(OfflinePlayer player) {
+        try {
+            return economy.getBalance(player);
+        } catch (RuntimeException ex) {
+            return Double.NaN;
+        }
+    }
+
     public double getBalance(OfflinePlayer player) {
         return economy.getBalance(player);
     }

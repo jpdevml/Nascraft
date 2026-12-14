@@ -184,9 +184,14 @@ public final class Portfolio {
             double left = refund ? Math.max(0, old.cost() - pay) : old.cost() * (old.shares() - sold) / (double) old.shares();
             next[0] = new Position(old.market(), old.identifier(), old.shares() - sold, left);
             write(db, owner, next[0]);
-            // Vault's failure response can't prove nothing was paid: keep the shares sold (commit) and quarantine,
-            // as Item.sellManaged does, rather than hand back shares that may already be paid for.
-            if (!MoneyManager.getInstance().deposit(player, item.getCurrency(), pay)) { payoutUncertain[0] = true; return pay; }
+            double balanceBefore = MoneyManager.getInstance().balanceOrNaN(player);
+            if (!MoneyManager.getInstance().deposit(player, item.getCurrency(), pay)) {
+                // The balance did not move: nothing was paid, so roll the sale back and fail this trade only.
+                if (balanceBefore == MoneyManager.getInstance().balanceOrNaN(player)) { error[0] = "Payment failed; you still hold the shares."; return -1; }
+                // Vault's failure response can't prove nothing was paid: keep the shares sold (commit) and quarantine,
+                // as Item.sellManaged does, rather than hand back shares that may already be paid for.
+                payoutUncertain[0] = true; return pay;
+            }
             if (!refund) item.getPrice().impact(-sold);
             return pay;
         });

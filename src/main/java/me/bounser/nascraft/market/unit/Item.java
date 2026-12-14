@@ -410,6 +410,14 @@ public class Item {
 
         double worth = price.getProjectedCost(amount*multiplier, price.getSellTaxMultiplier());
 
+        // A sale paying nothing would take the items for no money (and a 0 deposit may fail in the economy plugin).
+        if (worth <= 0) {
+            if (feedback) player.sendMessage("That sells for nothing right now.");
+            return -1;
+        }
+
+        double balanceBefore = MoneyManager.getInstance().balanceOrNaN(offlinePlayer);
+
         if (!escrowed) {
             int notRemoved = CoreGoods.remove(player.getInventory(), operationItemStack, amount);
             if (notRemoved > 0) {
@@ -419,6 +427,14 @@ public class Item {
         }
 
         if (!MoneyManager.getInstance().deposit(offlinePlayer, currency, worth)) {
+            // The balance did not move: nothing was paid, so hand the items back and fail this trade only.
+            if (balanceBefore == MoneyManager.getInstance().balanceOrNaN(offlinePlayer)) {
+                Nascraft.getInstance().getLogger().warning("Managed sale payout of " + worth + " to " + uuid + " refused; "
+                        + amount + "x " + identifier + " returned.");
+                if (!escrowed) InventoryManager.addItemsToInventory(player, operationItemStack, amount);
+                if (feedback) player.sendMessage("Payment failed; your items were returned.");
+                return -1;
+            }
             // Vault's failure response cannot prove that nothing was paid. Returning
             // the inventory here could duplicate items AND money; quarantine instead.
             Nascraft.getInstance().getLogger().severe("Managed sale payout uncertain for " + uuid + ": "

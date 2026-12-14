@@ -175,10 +175,32 @@ public class PortfolioTransactionTest {
     @Test public void failedPayoutIsQuarantined() throws Exception {
         Portfolio.get().buy(player, item, 5);
         when(money.deposit(any(), any(), anyDouble())).thenReturn(false);
+        when(money.balanceOrNaN(any())).thenReturn(100.0, 150.0); // the balance moved: maybe paid
         assertEquals("Payout uncertain; contact an administrator before retrying.", Portfolio.get().sell(player, item, 5));
         assertEquals(0, storedShares());
         assertEquals(0, Portfolio.get().shares(player.getUniqueId(), item));
         verify(price, never()).impact(-5);
+        verify(markets, times(kind.equals("mariadb") ? 1 : 0)).stop();
+    }
+
+    /** A refused payout that provably paid nothing (balance unchanged) fails that sale only: shares kept, trading on. */
+    @Test public void refusedPayoutWithUnchangedBalanceKeepsTheShares() throws Exception {
+        Portfolio.get().buy(player, item, 5);
+        when(money.deposit(any(), any(), anyDouble())).thenReturn(false);
+        when(money.balanceOrNaN(any())).thenReturn(100.0, 100.0);
+        assertEquals("Payment failed; you still hold the shares.", Portfolio.get().sell(player, item, 5));
+        assertEquals(5, storedShares());
+        assertEquals(5, Portfolio.get().shares(player.getUniqueId(), item));
+        verify(markets, never()).stop();
+    }
+
+    /** An unreadable balance proves nothing: quarantined as before. */
+    @Test public void refusedPayoutWithUnreadableBalanceIsQuarantined() throws Exception {
+        Portfolio.get().buy(player, item, 5);
+        when(money.deposit(any(), any(), anyDouble())).thenReturn(false);
+        when(money.balanceOrNaN(any())).thenReturn(Double.NaN);
+        assertEquals("Payout uncertain; contact an administrator before retrying.", Portfolio.get().sell(player, item, 5));
+        assertEquals(0, storedShares());
         verify(markets, times(kind.equals("mariadb") ? 1 : 0)).stop();
     }
 
