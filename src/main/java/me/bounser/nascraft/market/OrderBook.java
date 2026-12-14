@@ -248,9 +248,16 @@ public final class OrderBook {
     }
 
     private List<Order> matches(Connection db, Item item, boolean buy, long limit) throws SQLException {
+        return matches(db, item, buy, limit, false);
+    }
+
+    /** {@code lock}: row-lock the orders read (shared database), so no one closes or fills them until this commits. */
+    private List<Order> matches(Connection db, Item item, boolean buy, long limit, boolean lock) throws SQLException {
         String side = buy ? "SELL" : "BUY";
         String compare = limit > 0 ? (buy ? " AND price_cents<=?" : " AND price_cents>=?") : "";
-        try (PreparedStatement sql = db.prepareStatement("SELECT id, owner, price_cents, remaining, item_data FROM bazaar_orders WHERE market_id=? AND identifier=? AND side=? AND remaining>0" + compare + instantFillOrder(buy))) {
+        String forUpdate = lock && me.bounser.nascraft.database.DatabaseManager.get().getDatabase()
+                instanceof me.bounser.nascraft.database.mysql.MariaDB ? " FOR UPDATE" : "";
+        try (PreparedStatement sql = db.prepareStatement("SELECT id, owner, price_cents, remaining, item_data FROM bazaar_orders WHERE market_id=? AND identifier=? AND side=? AND remaining>0" + compare + instantFillOrder(buy) + forUpdate)) {
             sql.setString(1, item.getPort().getId()); sql.setString(2, item.getIdentifier()); sql.setString(3, side);
             if (limit > 0) sql.setLong(4, limit);
             List<Order> result = new ArrayList<>();
@@ -366,7 +373,9 @@ public final class OrderBook {
         boolean mutationStarted = false;
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             lockBook(db, item.getPort().getId(), item.getIdentifier());
-            List<Order> orders = matches(db, item, buy, 0);
+            // Locked before any money moves: closeMarket takes the book mutex only for the goods it saw first, so it
+            // can close one of these orders; it must do so before this read, or wait until the fill commits.
+            List<Order> orders = matches(db, item, buy, 0, true);
             List<Map.Entry<Order, Integer>> fills = new ArrayList<>();
             int left = amount; long total = 0;
             for (Order order : orders) {
