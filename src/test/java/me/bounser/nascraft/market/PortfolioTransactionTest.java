@@ -203,6 +203,36 @@ public class PortfolioTransactionTest {
         assertEquals(3, storedShares());
     }
 
+    /** However a refunded position is split, the refunds add up to at most its cost (and lose under a cent). */
+    @Test public void refundSplitsNeverPayMoreThanTheCost() throws Exception {
+        java.util.Random r = new java.util.Random(7);
+        double[] paid = {0};
+        when(money.deposit(any(), any(), anyDouble())).thenAnswer(inv -> { paid[0] += (double) inv.getArgument(2); return true; });
+        for (int split = 0; split < 3; split++) {
+            when(price.getElasticity()).thenReturn(0f);
+            when(price.shareCost(anyLong(), anyBoolean())).thenAnswer(inv -> 0.0965 * (long) inv.getArgument(0));
+            assertTrue(Portfolio.get().buy(player, item, 1000).startsWith("Bought 1000 shares"));
+            double cost = 96.50;
+            when(price.getElasticity()).thenReturn(1f); // refund at cost from now on
+            paid[0] = 0;
+            long left = 1000;
+            while (left > 0) {
+                long n = split == 0 ? 1 : split == 1 ? 1 + r.nextInt(7) : 1 + r.nextInt((int) left);
+                n = Math.min(n, left);
+                String result = Portfolio.get().sell(player, item, n);
+                if (!result.startsWith("Sold")) { // a piece worth under a cent: sell the rest at once
+                    assertTrue(result, Portfolio.get().sell(player, item, left).startsWith("Sold"));
+                    break;
+                }
+                left -= n;
+            }
+            assertEquals(0, storedShares());
+            long paidCents = Math.round(paid[0] * 100);
+            assertTrue("split " + split + " refunded " + paid[0] + " for a cost of " + cost, paidCents <= 9650);
+            assertTrue("split " + split + " refunded " + paid[0] + " for a cost of " + cost, paidCents >= 9649);
+        }
+    }
+
     @Test public void staleCachedPositionIsNeverSold() throws Exception {
         Portfolio.get().buy(player, item, 5);
         assertEquals(5, Portfolio.get().shares(player.getUniqueId(), item)); // this server's cache

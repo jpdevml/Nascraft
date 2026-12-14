@@ -119,10 +119,13 @@ public final class Portfolio {
 
     /**
      * What selling {@code units} of the position pays. Shares left in a good that gained elasticity are refunded at
-     * their cost: any market price could be pushed up by goods trades around the sale.
+     * their cost: any market price could be pushed up by goods trades around the sale. The refund rounds down and
+     * sell() takes exactly what it paid off the cost, so however the position is split the refunds never add up
+     * to more than its cost.
      */
     private static double payout(Item item, Position p, long units) {
-        return tradable(item) ? quote(item, units, false) : round(p.cost() * units / p.shares());
+        return tradable(item) ? quote(item, units, false)
+                : Price.againstPlayer(p.cost() * units / p.shares(), item.getCurrency().getDecimalPrecission(), false);
     }
 
     /** What the position pays if sold now. */
@@ -178,7 +181,8 @@ public final class Portfolio {
             double pay = payout(item, old, sold);
             if (pay <= 0) { error[0] = "Those shares are worth nothing right now."; return -1; }
             before[0] = old;
-            next[0] = new Position(old.market(), old.identifier(), old.shares() - sold, old.cost() * (old.shares() - sold) / (double) old.shares());
+            double left = refund ? Math.max(0, old.cost() - pay) : old.cost() * (old.shares() - sold) / (double) old.shares();
+            next[0] = new Position(old.market(), old.identifier(), old.shares() - sold, left);
             write(db, owner, next[0]);
             // Vault's failure response can't prove nothing was paid: keep the shares sold (commit) and quarantine,
             // as Item.sellManaged does, rather than hand back shares that may already be paid for.
