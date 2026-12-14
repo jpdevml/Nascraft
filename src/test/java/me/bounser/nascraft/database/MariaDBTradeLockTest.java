@@ -160,6 +160,62 @@ public class MariaDBTradeLockTest {
         assertEquals("the good trades again once the lock is gone", 5, maria.trade(good("gold"), db -> 5), 0);
     }
 
+    /**
+     * A backup's FLUSH TABLES WITH READ LOCK can start while a trade holds its rows: it does not wait for open
+     * transactions, then blocks their writes and COMMIT. Once a step has moved money, giving up after the 1 s bound
+     * would turn a settled trade into an uncertain one and stop trading everywhere; the trade waits the lock out.
+     */
+    @Test public void globalReadLockAfterTheMoneyMovedIsWaitedOut() throws Exception {
+        try (Connection backup = connect(); Statement hold = backup.createStatement()) {
+            Thread release = new Thread(() -> { try { Thread.sleep(2500); hold.execute("UNLOCK TABLES"); } catch (Exception ignored) { } });
+            release.setDaemon(true);
+            long start = System.nanoTime();
+            double result = maria.trade(good("gold"), db -> {
+                // The rows are locked; the backup takes its global read lock now, then the step "pays" the player.
+                hold.execute("FLUSH TABLES WITH READ LOCK");
+                release.start();
+                return 5;
+            });
+            long waitedMs = (System.nanoTime() - start) / 1_000_000;
+            release.join();
+            System.out.println("Global read lock taken mid-trade: trade returned " + result + " after " + waitedMs + " ms");
+            assertEquals("the paid trade commits once the backup lets go", 5, result, 0);
+            verify(markets, never()).stop();
+        }
+    }
+
+    /** The same for a market tick: once its rows are locked, a backup's global read lock must not stop trading. */
+    @Test public void globalReadLockDuringAMarketTickIsWaitedOut() throws Exception {
+        Item iron = good("iron"), gold = good("gold");
+        Port port = iron.getPort();
+        when(gold.getPort()).thenReturn(port);
+        try (Connection backup = connect(); Statement hold = backup.createStatement()) {
+            Thread release = new Thread(() -> { try { Thread.sleep(2500); hold.execute("UNLOCK TABLES"); } catch (Exception ignored) { } });
+            release.setDaemon(true);
+            when(gold.getPrice().marketTick()).thenAnswer(inv -> { hold.execute("FLUSH TABLES WITH READ LOCK"); release.start(); return null; });
+            maria.marketTick(port, List.of(gold, iron));
+            release.join();
+        }
+        verify(markets, never()).stop();
+    }
+
+    /** And for a restock. */
+    @Test public void globalReadLockDuringARestockIsWaitedOut() throws Exception {
+        Item iron = good("iron"), gold = good("gold");
+        Port port = iron.getPort();
+        when(gold.getPort()).thenReturn(port);
+        when(port.isTradingOpen()).thenReturn(true);
+        when(port.getParentItems()).thenReturn(List.of(gold, iron));
+        try (Connection backup = connect(); Statement hold = backup.createStatement()) {
+            Thread release = new Thread(() -> { try { Thread.sleep(2500); hold.execute("UNLOCK TABLES"); } catch (Exception ignored) { } });
+            release.setDaemon(true);
+            doAnswer(inv -> { hold.execute("FLUSH TABLES WITH READ LOCK"); release.start(); return null; }).when(port).restockGood(gold);
+            maria.restock(port);
+            release.join();
+        }
+        verify(markets, never()).stop();
+    }
+
     /** A statement that never answers (hung server or network) gives up after the socket timeout. */
     @Test public void hungStatementGivesUpAfterTheSocketTimeout() throws Exception {
         try (Connection db = connect(); Statement sql = db.createStatement()) {

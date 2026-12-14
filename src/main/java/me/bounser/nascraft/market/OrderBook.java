@@ -295,6 +295,10 @@ public final class OrderBook {
         }
     }
 
+    private static boolean shared() {
+        return me.bounser.nascraft.database.DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB;
+    }
+
     /** Serialize matching across JVMs. The mutex lives in the same transaction as order mutations. */
     private void lockBook(Connection db, String market, String good) throws SQLException {
         if (!(me.bounser.nascraft.database.DatabaseManager.get().getDatabase()
@@ -326,6 +330,7 @@ public final class OrderBook {
             if (buy) escrowed = MoneyManager.getInstance().withdraw(player, item.getCurrency(), money(total));
             else escrowed = takeItems(player, item, amount);
             if (!escrowed) return -1;
+            if (shared()) me.bounser.nascraft.database.mysql.MariaDB.settle(db);
             try (PreparedStatement sql = db.prepareStatement("INSERT INTO bazaar_orders(market_id, identifier, owner, side, price_cents, remaining, item_data) VALUES(?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
                 sql.setString(1, item.getPort().getId()); sql.setString(2, item.getIdentifier());
                 sql.setString(3, player.getUniqueId().toString()); sql.setString(4, buy ? "BUY" : "SELL");
@@ -346,7 +351,7 @@ public final class OrderBook {
                 }
                 // Insert may have succeeded; do not refund escrow on an uncertain outcome.
                 throw new SQLException("Order inserted but ID lookup failed; reconcile escrow before refunding");
-            }
+            } finally { if (shared()) me.bounser.nascraft.database.mysql.MariaDB.endSettle(db); }
         } catch (Exception ex) {
             Nascraft.getInstance().getLogger().severe("Escrow placement failed for " + player.getUniqueId() + ": " + ex);
             if (escrowed && !inserting) {
@@ -394,6 +399,7 @@ public final class OrderBook {
             // If a DB operation fails, rollback order state. Never issue claims on a partial fill.
             db.setAutoCommit(false);
             try {
+                if (shared()) me.bounser.nascraft.database.mysql.MariaDB.settle(db);
                 mutationStarted = true;
                 for (Map.Entry<Order, Integer> fill : fills) {
                     Order order = fill.getKey(); int count = fill.getValue();
@@ -418,7 +424,7 @@ public final class OrderBook {
             } catch (Exception ex) {
                 db.rollback();
                 throw ex;
-            }
+            } finally { if (shared()) me.bounser.nascraft.database.mysql.MariaDB.endSettle(db); }
         } catch (Exception ex) {
             Nascraft.getInstance().getLogger().severe("Bazaar fill failed for " + player.getUniqueId() + ": " + ex);
             if (paid && !mutationStarted && !buy && !inventoryEscrowed)

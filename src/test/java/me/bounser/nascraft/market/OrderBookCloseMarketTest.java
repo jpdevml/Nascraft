@@ -65,6 +65,8 @@ public class OrderBookCloseMarketTest {
         setInstance(DatabaseManager.class, null);
         if (url == null) return;
         try (Connection db = connect(); Statement sql = db.createStatement()) {
+            sql.execute("DELETE FROM bazaar_fills WHERE order_id IN (SELECT id FROM bazaar_orders WHERE market_id='" + market + "')");
+            for (String owner : owners) sql.execute("DELETE FROM bazaar_claims WHERE owner='" + owner + "'");
             sql.execute("DELETE FROM bazaar_orders WHERE market_id='" + market + "'");
             sql.execute("DELETE FROM bazaar_claims WHERE amount=300 AND kind='MONEY' AND item_data='x'");
             sql.execute("DELETE FROM market_mutex WHERE market_id='" + market + "'");
@@ -129,6 +131,121 @@ public class OrderBookCloseMarketTest {
         } finally {
             threads.shutdownNow();
             cache.remove("gold-escrow");
+        }
+    }
+
+    /**
+     * A backup's FLUSH TABLES WITH READ LOCK taken after the book is locked blocks the fill's writes and COMMIT. With
+     * the money already taken, giving up after the pool's 1 s bound leaves it uncertain (-2); the fill waits it out.
+     * Uses the pool's own connection options (DatabaseExecutor.mariadbUrl).
+     */
+    @Test public void globalReadLockAfterAFillTookTheMoneyIsWaitedOut() throws Exception {
+        String seller = UUID.randomUUID().toString();
+        owners.add(seller);
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            sql.execute("INSERT INTO bazaar_orders(market_id, identifier, owner, side, price_cents, remaining, item_data) VALUES('" + market + "', 'gold', '" + seller + "', 'SELL', 100, 3, 'gold-escrow')");
+        }
+        Player buyer = player();
+        java.util.Map<String, org.bukkit.inventory.ItemStack> cache = decodeCache();
+        cache.put("gold-escrow", mock(org.bukkit.inventory.ItemStack.class));
+        try (Connection backup = connect(); Statement hold = backup.createStatement()) {
+            double result = withPoolConnections(backup, hold, money -> {
+                when(money.withdraw(any(), any(), anyDouble())).thenAnswer(globalReadLockThen(hold, true));
+                return OrderBook.get().fill(buyer, gold(), 3, true, false);
+            });
+            assertEquals("the paid fill commits once the backup lets go", 3.0, result, 0);
+        } finally {
+            cache.remove("gold-escrow");
+        }
+    }
+
+    /** The same for an order whose escrow was already taken when the backup's lock arrived. */
+    @Test public void globalReadLockAfterAnOrderTookItsEscrowIsWaitedOut() throws Exception {
+        Player buyer = player();
+        try (Connection backup = connect(); Statement hold = backup.createStatement()) {
+            Item gold = gold();
+            // place() stores the escrowed stack serialized (ConfigurationSerializable): a stand-in with a serialized form.
+            org.bukkit.inventory.ItemStack stack = mock(org.bukkit.inventory.ItemStack.class);
+            when(stack.serialize()).thenReturn(java.util.Map.of("type", "GOLD_INGOT"));
+            when(gold.getItemStack()).thenReturn(stack);
+            double result = withPoolConnections(backup, hold, money -> {
+                when(money.withdraw(any(), any(), anyDouble())).thenAnswer(globalReadLockThen(hold, true));
+                return OrderBook.get().place(buyer, gold, 2, 150, true);
+            });
+            assertTrue("the escrowed order is placed once the backup lets go, got " + result, result > 0);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, org.bukkit.inventory.ItemStack> decodeCache() throws ReflectiveOperationException {
+        java.lang.reflect.Field decoded = OrderBook.class.getDeclaredField("DECODED");
+        decoded.setAccessible(true);
+        return (java.util.Map<String, org.bukkit.inventory.ItemStack>) decoded.get(null);
+    }
+
+    private Port port;
+    private final java.util.List<String> owners = new java.util.ArrayList<>();
+
+    private Player player() {
+        Player player = mock(Player.class);
+        UUID id = UUID.randomUUID();
+        owners.add(id.toString());
+        when(player.getUniqueId()).thenReturn(id);
+        when(player.hasPermission(anyString())).thenReturn(true);
+        return player;
+    }
+
+    private Item gold() {
+        port = mock(Port.class);
+        when(port.getId()).thenReturn(market);
+        when(port.isTradingOpen()).thenReturn(true);
+        Item gold = mock(Item.class);
+        when(gold.isPlayerOnly()).thenReturn(true);
+        when(gold.isParent()).thenReturn(true);
+        when(gold.getPort()).thenReturn(port);
+        when(gold.getIdentifier()).thenReturn("gold");
+        return gold;
+    }
+
+    /** Takes the backup's global read lock now, releases it 2.5 s later, and answers {@code value}. */
+    private static org.mockito.stubbing.Answer<Object> globalReadLockThen(Statement hold, Object value) {
+        return inv -> {
+            hold.execute("FLUSH TABLES WITH READ LOCK");
+            Thread release = new Thread(() -> { try { Thread.sleep(2500); hold.execute("UNLOCK TABLES"); } catch (Exception ignored) { } });
+            release.setDaemon(true);
+            release.start();
+            return value;
+        };
+    }
+
+    private interface BazaarCall { double run(MoneyManager money) throws Exception; }
+
+    /** Runs {@code call} with the bazaar's statics stubbed and connections opened with the pool's options. */
+    private double withPoolConnections(Connection backup, Statement hold, BazaarCall call) throws Exception {
+        String options = DatabaseExecutor.mariadbUrl("h", 1, "n", false);
+        String poolUrl = url + (url.contains("?") ? "&" : "?") + options.substring(options.indexOf('?') + 1);
+        DatabaseExecutor executor = mock(DatabaseExecutor.class);
+        when(executor.getConnection()).thenAnswer(inv -> DriverManager.getConnection(poolUrl, user, password));
+        setInstance(DatabaseExecutor.class, executor);
+        MarketManager markets = mock(MarketManager.class);
+        when(markets.getActive()).thenReturn(true);
+        when(markets.getPort(market)).thenAnswer(inv -> port);
+        MoneyManager money = mock(MoneyManager.class);
+        me.bounser.nascraft.Nascraft plugin = mock(me.bounser.nascraft.Nascraft.class);
+        when(plugin.getLogger()).thenReturn(java.util.logging.Logger.getAnonymousLogger());
+        try (MockedStatic<MarketManager> m = mockStatic(MarketManager.class);
+             MockedStatic<MoneyManager> mm = mockStatic(MoneyManager.class);
+             MockedStatic<CoreGoods> goods = mockStatic(CoreGoods.class);
+             MockedStatic<me.bounser.nascraft.Nascraft> n = mockStatic(me.bounser.nascraft.Nascraft.class)) {
+            m.when(MarketManager::getInstance).thenReturn(markets);
+            mm.when(MoneyManager::getInstance).thenReturn(money);
+            goods.when(() -> CoreGoods.matches(any(), any())).thenReturn(true);
+            n.when(me.bounser.nascraft.Nascraft::getInstance).thenReturn(plugin);
+            long start = System.nanoTime();
+            double result = call.run(money);
+            System.out.println("Global read lock taken mid-bazaar-call: returned " + result + " after " + (System.nanoTime() - start) / 1_000_000 + " ms");
+            try { hold.execute("UNLOCK TABLES"); } catch (SQLException ignored) { }
+            return result;
         }
     }
 

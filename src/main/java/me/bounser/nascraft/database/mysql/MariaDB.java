@@ -103,6 +103,25 @@ public final class MariaDB extends SQLite {
 
     public static final String BUSY_MESSAGE = "The market is busy. Nothing was traded; try again in a moment.";
 
+    /**
+     * How long a transaction that already holds its locks, and may have moved money, waits for a table or global lock
+     * taken after its own (a backup's FLUSH TABLES WITH READ LOCK does not wait for open transactions but blocks their
+     * writes and COMMIT). Failing there would make a paid trade uncertain and stop trading everywhere, so it waits
+     * longer than LOCK_WAIT_SECONDS, though less than the socket timeout so the server answers first.
+     */
+    public static final int SETTLE_WAIT_SECONDS = 8;
+
+    /** Call once the transaction's locks are held, before its writes after money moves; {@link #endSettle} before the connection is returned. */
+    public static void settle(Connection db) throws SQLException {
+        try (Statement sql = db.createStatement()) { sql.execute("SET SESSION lock_wait_timeout=" + SETTLE_WAIT_SECONDS); }
+    }
+
+    /** Puts the pool's bound back. A failure means the connection is broken, and the pool drops broken connections. */
+    public static void endSettle(Connection db) {
+        try (Statement sql = db.createStatement()) { sql.execute("SET SESSION lock_wait_timeout=" + DatabaseExecutor.LOCK_WAIT_SECONDS); }
+        catch (SQLException ignored) { }
+    }
+
     /** A trade step inside {@link #tradeAll}'s transaction: returns a positive amount when it went through. */
     @FunctionalInterface
     public interface TradeAction { double run(Connection db) throws Exception; }
@@ -134,6 +153,7 @@ public final class MariaDB extends SQLite {
             db.setAutoCommit(false);
             try {
                 lockItems(db, parents);
+                settle(db);
                 java.util.Set<Item> changed = new java.util.LinkedHashSet<>();
                 for (step = 0; step < actions.size(); step++) {
                     java.sql.Savepoint before = db.setSavepoint();
@@ -151,7 +171,7 @@ public final class MariaDB extends SQLite {
             } catch (Exception ex) {
                 db.rollback();
                 throw ex;
-            }
+            } finally { endSettle(db); }
         } catch (Exception ex) {
             if (step < 0) {
                 // Nothing ran: no money or items moved. A lock wait timing out is contention, not a fault.
@@ -249,6 +269,7 @@ public final class MariaDB extends SQLite {
             db.setAutoCommit(false);
             try {
                 java.util.Map<String, ItemProperties.State> rows = ItemProperties.retrieveAll(db, port.getId(), true);
+                settle(db);
                 locked = true;
                 for (Item item : goods) {
                     ItemProperties.State row = rows.get(ItemProperties.key(port.getId(), item.getIdentifier()));
@@ -262,6 +283,7 @@ public final class MariaDB extends SQLite {
                 for (Item item : goods) item.markSharedWrite();
                 return news;
             } catch (Exception ex) { db.rollback(); throw ex; }
+            finally { endSettle(db); }
         } catch (Exception ex) {
             if (!locked) {
                 // Nothing changed yet: skip this tick (another shard or trade held the rows past the lock wait).
@@ -303,6 +325,7 @@ public final class MariaDB extends SQLite {
             try {
                 // One locking read of the market's rows (primary-key order, like marketTick), one batched write.
                 java.util.Map<String, ItemProperties.State> rows = ItemProperties.retrieveAll(db, port.getId(), true);
+                settle(db);
                 locked = true;
                 List<Item> written = new ArrayList<>();
                 for (Item item : goods) {
@@ -322,6 +345,7 @@ public final class MariaDB extends SQLite {
                 db.commit();
                 for (Item item : goods) item.markSharedWrite();
             } catch (Exception ex) { db.rollback(); throw ex; }
+            finally { endSettle(db); }
         } catch (Exception ex) {
             if (!locked) {
                 // Nothing changed yet: skip this restock (the rows stayed locked past the lock wait).
