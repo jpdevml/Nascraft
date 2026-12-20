@@ -182,7 +182,7 @@ public final class MariaDB extends SQLite {
             for (int i = 0; i < results.length; i++)
                 if (i == step || (i < step && results[i] > 0)) results[i] = -2;
             // A failed commit following a Vault/inventory transfer has an unknown outcome.
-            MarketManager.getInstance().stop();
+            MarketManager.getInstance().haltForError();
             me.bounser.nascraft.Nascraft.getInstance().getLogger().severe("Shared trade outcome uncertain for " + describe(parents) + "; trading stopped. Reconcile inventory, Vault and DB: " + ex);
             return results;
         }
@@ -234,7 +234,7 @@ public final class MariaDB extends SQLite {
         } catch (SQLException ex) {
             // Another shard holds this task's row past the lock wait: it is the one running the tick.
             if (ex.getErrorCode() == LOCK_WAIT_TIMEOUT || ex.getErrorCode() == DEADLOCK) return false;
-            MarketManager.getInstance().stop();
+            MarketManager.getInstance().haltForError();
             throw new IllegalStateException("Shared scheduler unavailable", ex);
         }
     }
@@ -290,7 +290,7 @@ public final class MariaDB extends SQLite {
                 me.bounser.nascraft.Nascraft.getInstance().getLogger().warning("Market tick skipped for " + port.getId() + ": " + ex);
                 return java.util.Map.of();
             }
-            MarketManager.getInstance().stop();
+            MarketManager.getInstance().haltForError();
             me.bounser.nascraft.Nascraft.getInstance().getLogger().severe("Market tick failed for " + port.getId() + "; trading stopped: " + ex);
             return java.util.Map.of();
         }
@@ -352,7 +352,7 @@ public final class MariaDB extends SQLite {
                 me.bounser.nascraft.Nascraft.getInstance().getLogger().warning("Restock skipped for " + port.getId() + ": " + ex);
                 return;
             }
-            MarketManager.getInstance().stop();
+            MarketManager.getInstance().haltForError();
             throw new IllegalStateException("Restock failed; trading stopped", ex);
         }
     }

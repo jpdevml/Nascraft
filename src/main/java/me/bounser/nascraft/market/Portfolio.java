@@ -202,7 +202,7 @@ public final class Portfolio {
             forget(owner);
             Nascraft.getInstance().getLogger().severe("Share sale payout uncertain for " + owner + ": " + (before[0].shares() - next[0].shares())
                     + " shares of " + item.getIdentifier() + " at " + item.getPort().getId() + " for " + got + ". Reconcile before refunding.");
-            if (DatabaseManager.get().getDatabase() instanceof MariaDB) MarketManager.getInstance().stop();
+            if (DatabaseManager.get().getDatabase() instanceof MariaDB) MarketManager.getInstance().haltForError();
             return "Payout uncertain; contact an administrator before retrying.";
         }
         if (next[0].shares() <= 0) positions(owner).remove(next[0].key());

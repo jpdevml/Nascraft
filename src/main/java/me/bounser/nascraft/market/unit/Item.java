@@ -440,7 +440,7 @@ public class Item {
             Nascraft.getInstance().getLogger().severe("Managed sale payout uncertain for " + uuid + ": "
                     + amount + "x " + identifier + " at " + port.getId() + ". Reconcile before refunding.");
             if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB)
-                MarketManager.getInstance().stop();
+                MarketManager.getInstance().haltForError();
             if (feedback) player.sendMessage("Payout uncertain; contact an administrator before retrying.");
             return -2;
         }

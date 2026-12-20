@@ -166,7 +166,7 @@ public class DatabaseExecutor {
                     Nascraft.getInstance().getLogger().severe("DB error: " + msg);
                     if (!Config.getInstance().getDatabaseType().equals("sqlite")
                             && me.bounser.nascraft.market.MarketManager.getInstanceIfPresent() != null)
-                        me.bounser.nascraft.market.MarketManager.getInstanceIfPresent().stop();
+                        me.bounser.nascraft.market.MarketManager.getInstanceIfPresent().haltForError();
                     return;
                 }
             }

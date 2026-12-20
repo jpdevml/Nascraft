@@ -192,6 +192,31 @@ public class MarketManager {
 
     // synchronized: the shared scheduler can stop() from an async task while the status poll applies on the main thread.
     public synchronized void stopLocally() { localHalt = true; active = false; }
+
+    /** Last shared pause flag seen by the status poll, so an error halt's auto-resume never overrides an admin pause. */
+    private boolean sharedPaused;
+    private static final long ERROR_HALT_TICKS = 20L * 60;
+
+    /**
+     * A database error: stop trading on this shard only, then resume by itself a minute later. Errors used to call
+     * {@link #stop()}, which set the network-wide pause and kept every shard's market closed until an admin ran
+     * {@code /nascraft resume} (found paused on 2026-12-18 and 2026-12-20; James: "the market should be on 24/7").
+     * The caller has already logged what went wrong. {@code /nascraft stop} is still the network-wide switch.
+     */
+    public void haltForError() {
+        stopLocally();
+        try {
+            org.bukkit.Bukkit.getScheduler().runTaskLater(me.bounser.nascraft.Nascraft.getInstance(), () -> {
+                synchronized (this) {
+                    localHalt = false;
+                    active = !sharedPaused && !Config.getInstance().isMarketClosed();
+                }
+                me.bounser.nascraft.Nascraft.getInstance().getLogger().info("Trading resumed on this server after a database error halt.");
+            }, ERROR_HALT_TICKS);
+        } catch (RuntimeException | LinkageError e) {
+            // Disabling: nothing to resume.
+        }
+    }
     public void stop() {
         stopLocally();
         if (DatabaseManager.get().getDatabase() instanceof me.bounser.nascraft.database.mysql.MariaDB maria) {
@@ -208,7 +233,7 @@ public class MarketManager {
         }
     }
     /** Only called by the shared-status poller; never writes the DB from a poll. */
-    public synchronized void syncPaused(boolean paused) { active = !paused && !localHalt && !Config.getInstance().isMarketClosed(); }
+    public synchronized void syncPaused(boolean paused) { sharedPaused = paused; active = !paused && !localHalt && !Config.getInstance().isMarketClosed(); }
 
     public boolean getActive() { return active; }
 
