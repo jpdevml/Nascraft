@@ -122,7 +122,9 @@ public class SellInvCommand extends Command {
         insertCloseButton(inventory);
         insertHelpHead(inventory);
 
-        player.openInventory(inventory);
+        // Null when another plugin refused it (a staff freeze): marking the player anyway would make the
+        // next chest they open behave as the sell menu.
+        if (player.openInventory(inventory) == null) return;
 
         // Set AFTER openInventory: opening fires InventoryCloseEvent for any
         // previous inventory, which would strip the metadata again.

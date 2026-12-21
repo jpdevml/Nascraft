@@ -243,7 +243,7 @@ public final class MariaDB extends SQLite {
         try (Connection db = DatabaseExecutor.getInstance().getConnection()) {
             ItemProperties.retrieveItem(db, item);
         } catch (SQLException ex) {
-            MarketManager.getInstance().stopLocally();
+            MarketManager.getInstance().haltForError();
             throw new IllegalStateException("Shared state refresh failed", ex);
         }
     }

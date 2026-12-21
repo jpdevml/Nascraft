@@ -67,7 +67,7 @@ public class TasksManager {
                     } catch (RuntimeException ex) {
                         sync(() -> {
                             Nascraft.getInstance().getLogger().severe("Shared trading status unavailable: " + ex);
-                            MarketManager.getInstance().stopLocally();
+                            MarketManager.getInstance().haltForError();
                         });
                     } finally { pausePollBusy.set(false); }
                 });
@@ -118,7 +118,7 @@ public class TasksManager {
             } catch (RuntimeException ex) {
                 sync(() -> {
                     Nascraft.getInstance().getLogger().severe(ex.getMessage() + ": " + ex.getCause());
-                    MarketManager.getInstance().stopLocally();
+                    MarketManager.getInstance().haltForError();
                 });
             } finally { if (then == null) refreshBusy.set(false); }
         });

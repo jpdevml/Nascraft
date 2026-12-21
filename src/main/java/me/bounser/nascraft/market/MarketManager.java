@@ -196,6 +196,8 @@ public class MarketManager {
     /** Last shared pause flag seen by the status poll, so an error halt's auto-resume never overrides an admin pause. */
     private boolean sharedPaused;
     private static final long ERROR_HALT_TICKS = 20L * 60;
+    /** Counts error halts, so only the newest one's timer resumes trading. */
+    private final java.util.concurrent.atomic.AtomicInteger errorHalts = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * A database error: stop trading on this shard only, then resume by itself a minute later. Errors used to call
@@ -205,8 +207,10 @@ public class MarketManager {
      */
     public void haltForError() {
         stopLocally();
+        int halt = errorHalts.incrementAndGet();
         try {
             org.bukkit.Bukkit.getScheduler().runTaskLater(me.bounser.nascraft.Nascraft.getInstance(), () -> {
+                if (errorHalts.get() != halt) return; // a later error restarted the minute
                 synchronized (this) {
                     localHalt = false;
                     active = !sharedPaused && !Config.getInstance().isMarketClosed();
